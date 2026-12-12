@@ -155,6 +155,11 @@ namespace RTE {
 		static int64_t s_NextHistorySimUpdate; //!< For a rejoining machine, the sim update the next input to catch up with from the host has to start at, as it comes in order.
 		static std::array<uint64_t, Players::MaxPlayerCount> s_PlayerRejoinTokens; //!< For the host, the secret each player's machine got when it joined, which it has to show to rejoin as that player.
 		static uint64_t s_RejoinToken; //!< For a joining machine, the secret the host gave it, to show when rejoining.
+		static std::string s_HostAddress; //!< For a joining machine, the address and port of the host, which the rejoin token is kept with.
+
+		/// Gets the file a joining machine keeps its rejoin token in, so it can rejoin after it crashed or was closed, by starting again the same way.
+		/// @return The path of the file.
+		static std::string GetRejoinTokenFilePath();
 
 		static int64_t s_WaitingSince; //!< When the simulation started waiting for input, in real time milliseconds, or -1 if it isn't waiting.
 

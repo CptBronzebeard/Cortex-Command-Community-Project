@@ -17,6 +17,7 @@
 #include <cstring>
 #include <random>
 #include <deque>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -58,6 +59,7 @@ int64_t LockstepSession::s_RejoinHistorySimUpdates = 0;
 int64_t LockstepSession::s_NextHistorySimUpdate = 1;
 std::array<uint64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerRejoinTokens{};
 uint64_t LockstepSession::s_RejoinToken = 0;
+std::string LockstepSession::s_HostAddress;
 int64_t LockstepSession::s_WaitingSince = -1;
 
 namespace {
@@ -262,6 +264,14 @@ bool LockstepSession::SimUpdateInput::IsComplete(int playerCount) const {
 	return true;
 }
 
+std::string LockstepSession::GetRejoinTokenFilePath() {
+	// Several copies of the game on one machine, as when testing, each have settings of their own, so each gets its rejoin token kept next to them, rather than taking each other's.
+	if (const char* settingsPath = std::getenv("CCCP_SETTINGSPATH")) {
+		return std::string(settingsPath) + ".LockstepRejoinToken.txt";
+	}
+	return System::GetUserdataDirectory() + "LockstepRejoinToken.txt";
+}
+
 void LockstepSession::SetRelaunchCommand(int argCount, char** argValue) {
 	s_RelaunchCommand.assign(argValue, argValue + argCount);
 }
@@ -302,9 +312,19 @@ void LockstepSession::StartJoining(const std::string& hostAddress, unsigned shor
 		std::exit(EXIT_FAILURE);
 	}
 	s_Role = Role::Client;
-	// A machine that restarted to catch up got the token it rejoins with from before it restarted.
+	s_HostAddress = hostAddress + ":" + std::to_string(port);
+	// A machine that restarted to catch up got the token it rejoins with from before it restarted. One that crashed or was closed kept it in a file, for the same host and arguments.
 	if (const char* rejoinToken = std::getenv("CCCP_LOCKSTEP_REJOIN_TOKEN")) {
 		s_RejoinToken = std::strtoull(rejoinToken, nullptr, 10);
+	} else if (std::ifstream tokenFile(GetRejoinTokenFilePath()); tokenFile.is_open()) {
+		std::string keptHostAddress;
+		std::string keptToken;
+		std::getline(tokenFile, keptHostAddress);
+		std::getline(tokenFile, keptToken);
+		std::string keptScenario((std::istreambuf_iterator<char>(tokenFile)), std::istreambuf_iterator<char>());
+		if (keptHostAddress == s_HostAddress && keptScenario == scenario) {
+			s_RejoinToken = std::strtoull(keptToken.c_str(), nullptr, 10);
+		}
 	}
 	std::cerr << "Lockstep: joining " << hostAddress << ":" << port << "." << std::endl;
 }
@@ -461,13 +481,14 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			} else if (playerOfSender() != Players::NoPlayer && s_PlayerStates[playerOfSender()] != PlayerState::Away) {
 				rejection = "It has already joined.";
 			}
-			// Before the game starts, a machine takes a player nobody has joined as yet. After, it can only take the place of one that's gone, and only if it's the same machine coming back, as shown by the secret token that machine got when it joined.
+			// Before the game starts, a machine takes a player nobody has joined as yet. After, it can only take the place of a player whose machine it is, coming back, as shown by the secret token that machine got when it joined.
+			// That player may not even be away yet, when the machine crashed and came back before its old connection timed out.
 			int freePlayer = Players::NoPlayer;
 			for (int player = Players::PlayerOne; player < s_PlayerCount && freePlayer == Players::NoPlayer; ++player) {
 				if (player == s_LocalPlayer) {
 					continue;
 				}
-				if (s_Started ? (s_PlayerStates[player] == PlayerState::Away && rejoinToken != 0 && TokensMatch(rejoinToken, s_PlayerRejoinTokens[player])) : s_PlayerStates[player] == PlayerState::NotJoined) {
+				if (s_Started ? (s_PlayerStates[player] != PlayerState::NotJoined && rejoinToken != 0 && TokensMatch(rejoinToken, s_PlayerRejoinTokens[player])) : s_PlayerStates[player] == PlayerState::NotJoined) {
 					freePlayer = player;
 				}
 			}
@@ -479,6 +500,15 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				s_Peer->CloseConnection(senderGUID, true);
 				g_ConsoleMan.PrintString("SYSTEM: Turned away a machine trying to join: " + rejection);
 				break;
+			}
+			if (s_Started && s_PlayerStates[freePlayer] != PlayerState::Away && s_PlayerGUIDs[freePlayer] != senderGUID) {
+				// The machine came back on a new connection while its old one hadn't timed out yet. The old one is done for, and so is any input it sent for later on.
+				s_Peer->CloseConnection(s_PlayerGUIDs[freePlayer], false);
+				for (auto& [inputSimUpdate, input]: s_Input) {
+					if (inputSimUpdate > GetGameSimUpdate()) {
+						input.Frames[freePlayer].reset();
+					}
+				}
 			}
 			s_PlayerGUIDs[freePlayer] = senderGUID;
 			if (!s_Started) {
@@ -505,6 +535,10 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			}
 			s_LocalPlayer = player;
 			s_RejoinToken = rejoinToken;
+			// Kept in a file too, so this machine can rejoin if it crashes or gets closed, by starting again the same way.
+			if (std::ofstream tokenFile(GetRejoinTokenFilePath(), std::ios::trunc); tokenFile.is_open()) {
+				tokenFile << s_HostAddress << "\n" << s_RejoinToken << "\n" << s_Scenario;
+			}
 			std::cerr << "Lockstep: joined as player " << player + 1 << " of " << playerCount << "." << std::endl;
 			break;
 		}

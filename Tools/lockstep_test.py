@@ -16,6 +16,7 @@ Run this from the game's working directory. For example:
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,9 +48,8 @@ def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=No
         if player == pause_player:
             environment["CCCP_LOCKSTEP_PAUSE_AT"] = pause_at
         processes.append((subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace))
-        if player == 0:
-            # Give the host a moment to start listening before anyone tries to join.
-            time.sleep(1)
+        # Give the host a moment to start listening before anyone tries to join, and each machine a moment to join before the next, as the host numbers players in the order they join, and the tests count on machine N being player N.
+        time.sleep(1 if player == 0 else 0.5)
 
     results = []
     for process, trace in processes:
@@ -137,6 +137,62 @@ def test_pause_recovered(options, scenario, work_dir, port):
     return True
 
 
+def test_crash_rejoin(options, scenario, work_dir, port):
+    """Kills the last player's machine partway through, starts it again the same way, and checks that it rejoins, catches up, and plays the game out the same."""
+    activity_type, activity, scene = scenario
+    crashed_player = options.players - 1
+    name = f"{activity} on {scene}, player {crashed_player + 1} crashing and starting again"
+    print(f"{name}: playing...", flush=True)
+    common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
+
+    def start(player):
+        settings = work_dir / f"player{player + 1}.Settings.ini"
+        trace = work_dir / f"player{player + 1}.trace"
+        role_args = ["-lockstep-host", str(port)] if player == 0 else ["-lockstep-join", f"127.0.0.1:{port}"]
+        args = [options.exe, *common_args, *role_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
+        environment = {**os.environ, "CCCP_SETTINGSPATH": str(settings), "CCCP_HEADLESS_REAL_TIME": "1"}
+        return subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace
+
+    processes = []
+    for player in range(options.players):
+        settings = work_dir / f"player{player + 1}.Settings.ini"
+        write_test_settings(settings)
+        # A token kept from an earlier test isn't this game's.
+        Path(str(settings) + ".LockstepRejoinToken.txt").unlink(missing_ok=True)
+        processes.append(start(player))
+        time.sleep(1 if player == 0 else 0.5)
+
+    # Crash it a while into the game, the hard way, and start it again the same way, which has to get it back in.
+    time.sleep(8)
+    processes[crashed_player][0].send_signal(signal.SIGKILL)
+    processes[crashed_player][0].communicate()
+    time.sleep(1)
+    processes[crashed_player] = start(crashed_player)
+
+    results = []
+    for process, trace in processes:
+        try:
+            _, stderr = process.communicate(timeout=options.timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            _, stderr = process.communicate()
+        results.append((process.returncode, "\n".join(line for line in stderr.splitlines() if not line.startswith("GLAD")), trace))
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
+            return False
+    if "caught up at sim update" not in results[crashed_player][1]:
+        print(f"{name}: FAILED, player {crashed_player + 1}'s game didn't rejoin and catch up.\n{results[crashed_player][1]}", flush=True)
+        return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's.", flush=True)
+            return False
+    print(f"{name}: passed, it rejoined, caught up and played the game out the same.", flush=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--exe", default="Cortex Command.exe", help="the game executable to test (default: %(default)s)")
@@ -155,7 +211,7 @@ def main():
         work_dir = options.work_dir or Path(temp_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:
-            for test in (test_matching, test_desync_recovered, test_pause_recovered):
+            for test in (test_matching, test_desync_recovered, test_pause_recovered, test_crash_rejoin):
                 total += 1
                 passed += test(options, scenario, work_dir, options.port)
 
