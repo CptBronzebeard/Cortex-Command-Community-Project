@@ -1,3 +1,4 @@
+#include "LockstepSession.h"
 #include "GameActivity.h"
 
 #include "CameraMan.h"
@@ -665,8 +666,11 @@ void GameActivity::SetupPlayers() {
 int GameActivity::Start() {
 	// Set the split screen config before the Scene (and it SceneLayers, specifially) are loaded
 	uint8_t humanCount = GetHumanCount();
+	// In a lockstep game, every machine shows just its own player's screen, on the whole window.
+	if (LockstepSession::IsActive())
+		g_FrameMan.ResetSplitScreens(false, false);
 	// Depending on the resolution aspect ratio, split first horizontally (if wide screen)
-	if (((float)g_WindowMan.GetResX() / (float)g_WindowMan.GetResY()) >= 1.6)
+	else if (((float)g_WindowMan.GetResX() / (float)g_WindowMan.GetResY()) >= 1.6)
 		g_FrameMan.ResetSplitScreens(humanCount > 1, humanCount > 2);
 	// or vertically (if 4:3-ish)
 	else
@@ -675,6 +679,10 @@ int GameActivity::Start() {
 	int error = Activity::Start();
 	if (error < 0)
 		return error;
+
+	// Every player still gets a screen of their own, the same on every machine, since scripts look things up by screen.
+	if (LockstepSession::IsActive() && ScreenOfPlayer(LockstepSession::GetLocalPlayer()) >= 0)
+		g_FrameMan.SetDisplayedScreen(ScreenOfPlayer(LockstepSession::GetLocalPlayer()));
 
 	m_WinnerTeam = Teams::NoTeam;
 

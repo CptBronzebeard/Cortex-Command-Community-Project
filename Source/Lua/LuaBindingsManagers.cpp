@@ -75,8 +75,9 @@ LuaBindingRegisterFunctionDefinitionForType(ManagerLuaBindings, ConsoleMan) {
 LuaBindingRegisterFunctionDefinitionForType(ManagerLuaBindings, FrameMan) {
 	registry.Class<FrameMan>("FrameManager")
 
-	    .addProperty("PlayerScreenWidth", &FrameMan::GetPlayerScreenWidth)
-	    .addProperty("PlayerScreenHeight", &FrameMan::GetPlayerScreenHeight)
+	    // Scripts mostly use these for gameplay, like how far AI looks for enemies, so they get the sizes the simulation uses. See FrameMan::GetSimPlayerScreenWidth().
+	    .addProperty("PlayerScreenWidth", &FrameMan::GetSimPlayerScreenWidth)
+	    .addProperty("PlayerScreenHeight", &FrameMan::GetSimPlayerScreenHeight)
 	    .addProperty("ScreenCount", &FrameMan::GetScreenCount)
 	    .addProperty("ResolutionMultiplier", &FrameMan::GetResolutionMultiplier)
 
@@ -374,7 +375,7 @@ LuaBindingRegisterFunctionDefinitionForType(ManagerLuaBindings, SceneMan) {
 LuaBindingRegisterFunctionDefinitionForType(ManagerLuaBindings, CameraMan) {
 	registry.Class<CameraMan>("CameraManager")
 
-	    .addFunction("GetOffset", &CameraMan::GetOffset)
+	    .addFunction("GetOffset", &LuaAdaptersCameraMan::GetOffset)
 	    .addFunction("SetOffset", &CameraMan::SetOffset)
 	    .addFunction("GetScreenOcclusion", &CameraMan::GetScreenOcclusion)
 	    .addFunction("SetScreenOcclusion", &CameraMan::SetScreenOcclusion)

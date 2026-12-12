@@ -299,6 +299,17 @@ namespace RTE {
 	};
 #pragma endregion
 
+#pragma region CameraMan Lua Adapters
+	struct LuaAdaptersCameraMan {
+		/// Gets the offset of a screen's camera. While the simulation has to be deterministic (see SimulationMustBeDeterministic()), this is where the camera is headed rather than where it is,
+		/// as the camera eases over in real time, and only on the machine whose screen it is. Scripts use it for gameplay, like which actors a player can see, so it has to be the same on every machine.
+		/// @param luaSelfObject The CameraMan.
+		/// @param screenId Which screen's camera to get the offset of.
+		/// @return The offset of the camera.
+		static Vector GetOffset(const CameraMan* luaSelfObject, int screenId);
+	};
+#pragma endregion
+
 #pragma region Timer Lua Adapters
 	/// The real time parts of the Timer Lua API. While the simulation has to be deterministic (see SimulationMustBeDeterministic()), these use sim time instead, since real time passes differently every time the simulation is run, and scripts deciding things by it would make it play out differently.
 	struct LuaAdaptersTimer {

@@ -50,6 +50,11 @@ void GUIInputWrapper::Update() {
 	float keyElapsedTime = static_cast<float>(m_KeyTimer->GetElapsedRealTimeS());
 	m_KeyTimer->Reset();
 
+	if (const PlayerInputFrame* virtualInput = g_UInputMan.GetVirtualPlayerInput(m_Player)) {
+		UpdateVirtualInput(*virtualInput);
+		return;
+	}
+
 	UpdateKeyboardInput(keyElapsedTime);
 	UpdateMouseInput();
 
@@ -62,6 +67,31 @@ void GUIInputWrapper::Update() {
 	Vector mousePos = g_UInputMan.GetAbsoluteMousePosition(m_Player);
 	m_MouseX = static_cast<int>(mousePos.GetX() / static_cast<float>(g_WindowMan.GetResMultiplier()));
 	m_MouseY = static_cast<int>(mousePos.GetY() / static_cast<float>(g_WindowMan.GetResMultiplier()));
+}
+
+void GUIInputWrapper::UpdateVirtualInput(const PlayerInputFrame& input) {
+	// The keyboard isn't part of the input that's the same everywhere, so menus of a player with virtual input don't get any. They're navigated with the mouse or the player's controls instead.
+	memset(m_KeyboardBuffer, 0, sizeof(uint8_t) * GUIInput::Constants::KEYBOARD_BUFFER_SIZE);
+	memset(m_ScanCodeState, 0, sizeof(uint8_t) * GUIInput::Constants::KEYBOARD_BUFFER_SIZE);
+	m_HasTextInput = false;
+	m_TextInput.clear();
+	m_Modifier = GUIInput::ModNone;
+
+	Vector mousePos = g_UInputMan.GetVirtualGUIMousePosition(m_Player);
+	m_MouseX = mousePos.GetFloorIntX();
+	m_MouseY = mousePos.GetFloorIntY();
+
+	for (int button = 0; button < 3; button++) {
+		bool held = PlayerInputFrame::HasBit(input.MouseButtonsHeld, button + 1);
+		bool changed = PlayerInputFrame::HasBit(input.MouseButtonsPressed, button + 1) || PlayerInputFrame::HasBit(input.MouseButtonsReleased, button + 1);
+		m_MouseButtonsStates[button] = held ? Down : Up;
+		if (held) {
+			m_MouseButtonsEvents[button] = changed ? Pushed : Repeat;
+		} else {
+			m_MouseButtonsEvents[button] = changed ? Released : None;
+		}
+	}
+	m_MouseWheelChange = input.MouseWheelChange;
 }
 
 void GUIInputWrapper::StartTextInput() {

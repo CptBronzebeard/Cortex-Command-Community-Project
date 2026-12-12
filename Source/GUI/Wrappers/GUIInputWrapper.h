@@ -9,6 +9,7 @@
 namespace RTE {
 
 	class Timer;
+	struct PlayerInputFrame;
 
 	/// Wrapper class to translate input handling of whatever library is currently used to valid GUI library input.
 	class GUIInputWrapper : public GUIInput {
@@ -54,6 +55,11 @@ namespace RTE {
 
 		/// Updates the mouse input.
 		void UpdateMouseInput();
+
+		/// Updates the input of a menu whose player has virtual input (see UInputMan::SetVirtualPlayerInput()), only from that input. This is what keeps menus like the buy menu
+		/// the same on every machine of a lockstep game, and in replays: it doesn't read this machine's keyboard or mouse, nor anything going by real time.
+		/// @param input The player's virtual input.
+		void UpdateVirtualInput(const PlayerInputFrame& input);
 
 		/// Updates the mouse input using the joystick or keyboard.
 		void UpdateKeyJoyMouseInput(float keyElapsedTime);

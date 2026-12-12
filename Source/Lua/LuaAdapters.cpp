@@ -313,6 +313,13 @@ static void CallAsyncPathCallbackFunction(lua_State* luaState, const char* funct
 	lua_pop(luaState, 1);
 }
 
+Vector LuaAdaptersCameraMan::GetOffset(const CameraMan* luaSelfObject, int screenId) {
+	if (!SimulationMustBeDeterministic()) {
+		return luaSelfObject->GetOffset(screenId);
+	}
+	return luaSelfObject->GetScrollTarget(screenId) - Vector(static_cast<float>(g_FrameMan.GetSimPlayerScreenWidth() / 2), static_cast<float>(g_FrameMan.GetSimPlayerScreenHeight() / 2));
+}
+
 double LuaAdaptersTimer::GetStartRealTimeMS(const Timer* luaSelfObject) {
 	return static_cast<double>(SimulationMustBeDeterministic() ? luaSelfObject->GetStartSimTimeMS() : luaSelfObject->GetStartRealTimeMS());
 }

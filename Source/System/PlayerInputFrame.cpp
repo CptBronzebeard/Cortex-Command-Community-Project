@@ -29,6 +29,7 @@ void PlayerInputFrame::AddToHash(StateHasher& hasher) const {
 	hasher.Add(AnalogMove);
 	hasher.Add(AnalogAim);
 	hasher.Add(MouseMovement);
+	hasher.Add(GUIMousePosition);
 }
 
 void PlayerInputFrame::Write(std::ostream& stream) const {
@@ -47,6 +48,8 @@ void PlayerInputFrame::Write(std::ostream& stream) const {
 	WriteValue(stream, AnalogAim.m_Y);
 	WriteValue(stream, MouseMovement.m_X);
 	WriteValue(stream, MouseMovement.m_Y);
+	WriteValue(stream, GUIMousePosition.m_X);
+	WriteValue(stream, GUIMousePosition.m_Y);
 }
 
 bool PlayerInputFrame::Read(std::istream& stream) {
@@ -65,5 +68,7 @@ bool PlayerInputFrame::Read(std::istream& stream) {
 	ReadValue(stream, AnalogAim.m_Y);
 	ReadValue(stream, MouseMovement.m_X);
 	ReadValue(stream, MouseMovement.m_Y);
+	ReadValue(stream, GUIMousePosition.m_X);
+	ReadValue(stream, GUIMousePosition.m_Y);
 	return static_cast<bool>(stream);
 }

@@ -30,6 +30,7 @@ namespace RTE {
 		Vector AnalogMove; //!< The analog movement values, from a gamepad stick.
 		Vector AnalogAim; //!< The analog aim values, from a gamepad stick or the trapped mouse.
 		Vector MouseMovement; //!< The relative mouse movement this update.
+		Vector GUIMousePosition; //!< Where the mouse cursor is for menus like the buy menu, in game resolution pixels (not window pixels, which depend on the window's resolution multiplier).
 
 		/// Gets whether a bit is set in one of the bitsets.
 		/// @param bits The bitset to check.
@@ -42,7 +43,7 @@ namespace RTE {
 		/// @param index Which bit to set.
 		static void SetBit(uint64_t& bits, int index) { bits |= (uint64_t{1} << index); }
 
-		/// Gets whether this frame has no input in it at all, leaving aside the settings that come from the control scheme.
+		/// Gets whether this frame has no input in it at all, leaving aside the settings that come from the control scheme, and the menu mouse position, which stays wherever the mouse was left.
 		/// @return Whether this frame is empty.
 		bool IsEmpty() const {
 			return ElementsHeld == 0 && ElementsPressed == 0 && ElementsReleased == 0 && MouseButtonsHeld == 0 && MouseButtonsPressed == 0 && MouseButtonsReleased == 0 && MouseWheelChange == 0 && AnalogMove.IsZero() && AnalogAim.IsZero() && MouseMovement.IsZero();
@@ -54,6 +55,7 @@ namespace RTE {
 			PlayerInputFrame emptied;
 			emptied.Device = Device;
 			emptied.DigitalAimSpeed = DigitalAimSpeed;
+			emptied.GUIMousePosition = GUIMousePosition;
 			return emptied;
 		}
 

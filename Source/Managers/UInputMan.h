@@ -111,10 +111,15 @@ namespace RTE {
 		/// Makes every per-player input query for a player answer from a frame instead of the real devices, until ClearVirtualPlayerInput() is called.
 		/// @param whichPlayer Which player to set the frame for.
 		/// @param frame The frame to answer from. It is copied.
-		void SetVirtualPlayerInput(int whichPlayer, const PlayerInputFrame& frame) { m_VirtualPlayerInput.at(whichPlayer) = frame; }
+		void SetVirtualPlayerInput(int whichPlayer, const PlayerInputFrame& frame);
 
 		/// Makes the per-player input queries of all players answer from their real devices again.
-		void ClearVirtualPlayerInput() { m_VirtualPlayerInput.fill(std::nullopt); }
+		void ClearVirtualPlayerInput();
+
+		/// Gets where a player with virtual input has the mouse cursor for menus, in game resolution pixels. That's where their input frame has it, unless the simulation moved it this update.
+		/// @param whichPlayer Which player to get the menu mouse position of. They have to have virtual input.
+		/// @return The menu mouse position.
+		Vector GetVirtualGUIMousePosition(int whichPlayer) const;
 
 		/// Gets the virtual input frame a player's input queries are answered from, if there is one.
 		/// @param whichPlayer Which player to get the frame of.
@@ -127,6 +132,12 @@ namespace RTE {
 		/// @param whichPlayer Which player to get the device of.
 		/// @return The InputDevice of the player.
 		InputDevice GetPlayerInputDevice(int whichPlayer) const;
+
+		/// In a lockstep game, every player is in the simulation, but this machine's input devices are only for its own player, and are set up as player one's.
+		/// This turns a player of the simulation into the player whose input devices on this machine are theirs, for the simulation's side effects on input devices, like trapping or moving the mouse.
+		/// @param whichPlayer The player of the simulation, which gets changed to the player whose input devices are theirs. Anything that isn't a player is left alone.
+		/// @return Whether the player's input devices are on this machine. If not, there's nothing to do on this machine.
+		bool MapToLocalInputDevices(int& whichPlayer) const;
 
 		/// Gets the digital aim speed of a player, from their virtual input frame if they have one, otherwise from their control scheme.
 		/// @param whichPlayer Which player to get the digital aim speed of.
@@ -542,6 +553,9 @@ namespace RTE {
 
 		std::array<InputScheme, Players::MaxPlayerCount> m_ControlScheme; //!< Which control scheme is being used by each player.
 		std::array<std::optional<PlayerInputFrame>, Players::MaxPlayerCount> m_VirtualPlayerInput; //!< For each player, the frame their per-player input queries are answered from instead of their real devices, if any.
+		std::array<std::optional<Vector>, Players::MaxPlayerCount> m_VirtualGUIMousePositionOverrides; //!< For each player with virtual input, where the simulation moved their menu mouse cursor to this update, if it did, in game resolution pixels.
+		std::array<std::array<bool, MouseButtons::MAX_MOUSE_BUTTONS>, Players::MaxPlayerCount> m_VirtualMouseStates; //!< For each player with virtual input, which mouse buttons are held, the way GetMouseState() reports them.
+		std::array<std::array<bool, MouseButtons::MAX_MOUSE_BUTTONS>, Players::MaxPlayerCount> m_VirtualMouseChanges; //!< For each player with virtual input, which mouse buttons changed, the way GetMouseChange() reports them.
 		const Icon* m_DeviceIcons[InputDevice::DEVICE_COUNT]; //!< The Icons representing all different devices.
 
 		float m_MouseSensitivity; //!< Mouse sensitivity multiplier while in Activity. HAS NO EFFECT IN MENUS.

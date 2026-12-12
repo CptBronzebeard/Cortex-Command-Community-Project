@@ -1,4 +1,5 @@
 #include "FrameMan.h"
+#include "SimDeterminism.h"
 
 #include "SDL3/SDL_surface.h"
 #include "WindowMan.h"
@@ -35,6 +36,14 @@
 #include <array>
 
 using namespace RTE;
+
+int FrameMan::GetSimPlayerScreenWidth() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResX : GetPlayerScreenWidth();
+}
+
+int FrameMan::GetSimPlayerScreenHeight() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResY : GetPlayerScreenHeight();
+}
 
 void BitmapDeleter::operator()(BITMAP* bitmap) const { destroy_bitmap(bitmap); }
 void SurfaceDeleter::operator()(SDL_Surface* surface) const { SDL_DestroySurface(surface); }
@@ -239,6 +248,7 @@ void FrameMan::ResetSplitScreens(bool hSplit, bool vSplit) {
 
 	m_HSplit = hSplit;
 	m_VSplit = vSplit;
+	m_DisplayedScreen = 0;
 
 	// Create the splitscreen buffer
 	if (m_HSplit || m_VSplit) {
@@ -831,6 +841,8 @@ void FrameMan::Draw() {
 	const Activity* pActivity = g_ActivityMan.GetActivity();
 
 	for (int playerScreen = 0; playerScreen < screenCount; ++playerScreen) {
+		// Which screen's view gets drawn here. Without split screens, that's the one set to be shown.
+		const int screen = (screenCount == 1) ? m_DisplayedScreen : playerScreen;
 		screenRelativeEffects.clear();
 		screenRelativeGlowBoxes.clear();
 		rlEnableColorBlend();
@@ -854,10 +866,10 @@ void FrameMan::Draw() {
 		AllegroBitmap playerGUIBitmap(drawScreenGUI);
 
 		// Update the scene view to line up with a specific screen and then draw it onto the intermediate screen
-		g_CameraMan.Update(playerScreen);
-		g_SceneMan.Update(playerScreen);
+		g_CameraMan.Update(screen);
+		g_SceneMan.Update(screen);
 
-		Vector targetPos = g_CameraMan.GetOffset(playerScreen);
+		Vector targetPos = g_CameraMan.GetOffset(screen);
 
 		// Adjust the drawing position on the target screen for if the target screen is larger than the scene in non-wrapping dimension.
 		// Scene needs to be displayed centered on the target bitmap then, and that has to be adjusted for when drawing to the screen
@@ -871,11 +883,11 @@ void FrameMan::Draw() {
 		// Draw the scene
 		g_SceneMan.Draw(drawScreen, drawScreenGUI, targetPos);
 
-		g_PrimitiveMan.DrawPrimitives(playerScreen, drawScreenGUI, targetPos);
+		g_PrimitiveMan.DrawPrimitives(screen, drawScreenGUI, targetPos);
 
 		// Get only the scene-relative post effects that affect this player's screen
 		if (pActivity) {
-			g_PostProcessMan.GetPostScreenEffectsWrapped(targetPos, drawScreen->w, drawScreen->h, screenRelativeEffects, pActivity->GetTeamOfPlayer(pActivity->PlayerOfScreen(playerScreen)));
+			g_PostProcessMan.GetPostScreenEffectsWrapped(targetPos, drawScreen->w, drawScreen->h, screenRelativeEffects, pActivity->GetTeamOfPlayer(pActivity->PlayerOfScreen(screen)));
 			g_PostProcessMan.GetGlowAreasWrapped(targetPos, drawScreen->w, drawScreen->h, screenRelativeGlowBoxes);
 		}
 
@@ -883,7 +895,7 @@ void FrameMan::Draw() {
 		// Enable clipping on the draw bitmap
 		set_clip_state(drawScreen, 1);
 
-		DrawScreenText(playerScreen, playerGUIBitmap);
+		DrawScreenText(screen, playerGUIBitmap);
 
 		// The position of the current draw screen on the backbuffer
 		Vector screenOffset;
@@ -893,7 +905,7 @@ void FrameMan::Draw() {
 			UpdateScreenOffsetForSplitScreen(playerScreen, screenOffset);
 		}
 
-		DrawScreenFlash(playerScreen, drawScreenGUI);
+		DrawScreenFlash(screen, drawScreenGUI);
 
 		// Draw the intermediate draw splitscreen to the appropriate spot on the back buffer
 		blit(drawScreen, m_BackBuffer8.get(), 0, 0, screenOffset.GetFloorIntX(), screenOffset.GetFloorIntY(), drawScreen->w, drawScreen->h);
@@ -907,7 +919,7 @@ void FrameMan::Draw() {
 			m_BackBuffer->End();
 			rlEnableColorBlend();
 		}
-		g_PostProcessMan.AdjustEffectsPosToPlayerScreen(playerScreen, drawScreen, screenOffset, screenRelativeEffects, screenRelativeGlowBoxes);
+		g_PostProcessMan.AdjustEffectsPosToPlayerScreen(screen, drawScreen, screenOffset, screenRelativeEffects, screenRelativeGlowBoxes);
 	}
 
 	// Clears the pixels that have been revealed from the unseen layers
@@ -921,6 +933,12 @@ void FrameMan::Draw() {
 	if (m_VSplit) {
 		vline(m_BackBuffer8.get(), (m_BackBuffer8->w / 2) - 1, 0, m_BackBuffer8->h - 1, m_AlmostBlackColor);
 		vline(m_BackBuffer8.get(), (m_BackBuffer8->w / 2), 0, m_BackBuffer8->h - 1, m_AlmostBlackColor);
+	}
+
+	// In a lockstep game, say what the game is waiting on, like players joining or another machine's input, so it doesn't just look frozen.
+	if (std::string waitingText = LockstepSession::GetWaitingText(); !waitingText.empty()) {
+		AllegroBitmap backBufferGUIBitmap(m_BackBuffer8.get());
+		GetLargeFont()->DrawAligned(&backBufferGUIBitmap, m_BackBuffer8->w / 2, (m_BackBuffer8->h / 2) + 40, waitingText, GUIFont::Centre);
 	}
 
 	rlEnableDepthTest();

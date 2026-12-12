@@ -1316,7 +1316,7 @@ void RTE::Actor::CastSeeRays() {
 	if (m_Status != Actor::INACTIVE) {
 		const int lookIterations = 6; // How many see rays to cast per frame
 		for (int i = 0; i < lookIterations; ++i) {
-			Look(45 * m_Perceptiveness, g_FrameMan.GetPlayerScreenWidth() * 0.51 * m_Perceptiveness);
+			Look(45 * m_Perceptiveness, g_FrameMan.GetSimPlayerScreenWidth() * 0.51 * m_Perceptiveness);
 		}
 	}
 }

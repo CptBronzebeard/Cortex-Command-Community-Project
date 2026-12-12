@@ -3,6 +3,7 @@
 #include "ConsoleMan.h"
 #include "TimerMan.h"
 #include "UInputMan.h"
+#include "WindowMan.h"
 
 #include "DeterminismChecker.h"
 #include "GameVersion.h"
@@ -41,7 +42,7 @@ int64_t LockstepSession::s_WaitingSince = -1;
 namespace {
 	/// The messages sent between the machines of a lockstep game. They come after the ones the old network multiplayer uses.
 	enum LockstepMessageID : unsigned char {
-		LockstepHello = ID_USER_PACKET_ENUM + 100, //!< A joining machine introduces itself to the host: protocol version, build ID, scenario.
+		LockstepHello = ID_USER_PACKET_ENUM + 100, //!< A joining machine introduces itself to the host: protocol version, build ID, scenario, game resolution.
 		LockstepWelcome, //!< The host lets a joining machine in: its player and the player count.
 		LockstepReject, //!< The host turns a joining machine away: why.
 		LockstepStart, //!< The host starts the game, as every player has joined: the input delay.
@@ -52,7 +53,7 @@ namespace {
 	};
 	static_assert(ID_USER_PACKET_ENUM + 100 + 7 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 1; //!< Changes whenever the messages change.
+	constexpr uint32_t c_ProtocolVersion = 2; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
 	constexpr int64_t c_MaxSimUpdatesAhead = 600; //!< How far past the sim update being run anything sent in is taken. Nothing a well-behaved machine sends gets near it, and it keeps a misbehaving one from filling up memory.
@@ -298,7 +299,7 @@ void LockstepSession::Update() {
 			case ID_CONNECTION_REQUEST_ACCEPTED:
 				if (s_Role == Role::Client) {
 					s_HostGUID = packet->guid;
-					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario), s_HostGUID);
+					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())), s_HostGUID);
 				}
 				break;
 			case ID_CONNECTION_ATTEMPT_FAILED:
@@ -373,6 +374,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			uint32_t protocolVersion = reader.Read<uint32_t>();
 			std::string buildID = reader.ReadString();
 			std::string scenario = reader.ReadString();
+			int32_t resX = reader.Read<int32_t>();
+			int32_t resY = reader.Read<int32_t>();
 			std::string rejection;
 			if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
 				rejection = "It runs a different version of the lockstep protocol.";
@@ -380,6 +383,9 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				rejection = "It runs a different build of the game (" + buildID + " here, " + GetBuildID() + " on the host), which could play out differently.";
 			} else if (scenario != s_Scenario) {
 				rejection = "It was started with different arguments.\nIt has:\n" + scenario + "The host has:\n" + s_Scenario;
+			} else if (resX != g_WindowMan.GetResX() || resY != g_WindowMan.GetResY()) {
+				// Menus like the buy menu are laid out by the game resolution, and what a mouse click hits has to be the same everywhere. The window can still be scaled up differently.
+				rejection = "Its game resolution is " + std::to_string(resX) + "x" + std::to_string(resY) + ", but the host's is " + std::to_string(g_WindowMan.GetResX()) + "x" + std::to_string(g_WindowMan.GetResY()) + ". Everyone has to play at the same game resolution.";
 			} else if (s_Started) {
 				rejection = "The game has already started.";
 			} else if (playerOfSender() != Players::NoPlayer) {

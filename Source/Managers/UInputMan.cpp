@@ -12,6 +12,7 @@
 #include "Icon.h"
 #include "GameActivity.h"
 #include "System.h"
+#include "LockstepSession.h"
 
 #include <SDL3/SDL.h>
 #include <array>
@@ -174,7 +175,39 @@ PlayerInputFrame UInputMan::SamplePlayerInputFrame(int whichPlayer) {
 	frame.AnalogMove = AnalogMoveValues(whichPlayer);
 	frame.AnalogAim = AnalogAimValues(whichPlayer);
 	frame.MouseMovement = GetMouseMovement(whichPlayer);
+	frame.GUIMousePosition = GetAbsoluteMousePosition(whichPlayer) / g_WindowMan.GetResMultiplier();
 	return frame;
+}
+
+void UInputMan::SetVirtualPlayerInput(int whichPlayer, const PlayerInputFrame& frame) {
+	m_VirtualPlayerInput.at(whichPlayer) = frame;
+	m_VirtualGUIMousePositionOverrides.at(whichPlayer).reset();
+	for (int button = 0; button < MouseButtons::MAX_MOUSE_BUTTONS; ++button) {
+		m_VirtualMouseStates[whichPlayer][button] = PlayerInputFrame::HasBit(frame.MouseButtonsHeld, button);
+		m_VirtualMouseChanges[whichPlayer][button] = PlayerInputFrame::HasBit(frame.MouseButtonsPressed, button) || PlayerInputFrame::HasBit(frame.MouseButtonsReleased, button);
+	}
+}
+
+void UInputMan::ClearVirtualPlayerInput() {
+	m_VirtualPlayerInput.fill(std::nullopt);
+	m_VirtualGUIMousePositionOverrides.fill(std::nullopt);
+}
+
+Vector UInputMan::GetVirtualGUIMousePosition(int whichPlayer) const {
+	const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer);
+	RTEAssert(virtualInput, "Tried to get the virtual menu mouse position of a player without virtual input!");
+	return m_VirtualGUIMousePositionOverrides[whichPlayer].value_or(virtualInput->GUIMousePosition);
+}
+
+bool UInputMan::MapToLocalInputDevices(int& whichPlayer) const {
+	if (!LockstepSession::IsActive() || whichPlayer < Players::PlayerOne || whichPlayer >= Players::MaxPlayerCount) {
+		return true;
+	}
+	if (whichPlayer != LockstepSession::GetLocalPlayer()) {
+		return false;
+	}
+	whichPlayer = Players::PlayerOne;
+	return true;
 }
 
 InputDevice UInputMan::GetPlayerInputDevice(int whichPlayer) const {
@@ -413,6 +446,9 @@ bool UInputMan::AllPlayerInputDevicesKnown(const std::vector<int>& humanPlayers)
 }
 
 Vector UInputMan::GetAbsoluteMousePosition(int whichPlayer) const {
+	if (GetVirtualPlayerInput(whichPlayer)) {
+		return GetVirtualGUIMousePosition(whichPlayer) * g_WindowMan.GetResMultiplier();
+	}
 	if (!m_EnableMultiMouseKeyboard || (whichPlayer == Players::NoPlayer)) {
 		return m_MouseStates.at(0).position;
 	} else if (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB) {
@@ -424,6 +460,12 @@ Vector UInputMan::GetAbsoluteMousePosition(int whichPlayer) const {
 }
 
 void UInputMan::SetAbsoluteMousePosition(const Vector& pos, int whichPlayer) {
+	if (GetVirtualPlayerInput(whichPlayer)) {
+		m_VirtualGUIMousePositionOverrides[whichPlayer] = pos / g_WindowMan.GetResMultiplier();
+	}
+	if (!MapToLocalInputDevices(whichPlayer)) {
+		return;
+	}
 	if (whichPlayer == Players::NoPlayer || !m_EnableMultiMouseKeyboard) {
 		m_MouseStates.at(0).position = pos;
 	} else if (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB) {
@@ -448,6 +490,9 @@ Vector UInputMan::GetMouseMovement(int whichPlayer) const {
 }
 
 void UInputMan::SetMouseValueMagnitude(float magCap, int whichPlayer) {
+	if (!MapToLocalInputDevices(whichPlayer)) {
+		return;
+	}
 	if (whichPlayer != Players::NoPlayer && m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB) {
 		if (!m_EnableMultiMouseKeyboard) {
 			m_MouseStates[0].analogAim.SetMagnitude(m_MouseTrapRadius * magCap);
@@ -460,6 +505,9 @@ void UInputMan::SetMouseValueMagnitude(float magCap, int whichPlayer) {
 }
 
 void UInputMan::SetMouseValueAngle(float angle, int whichPlayer) {
+	if (!MapToLocalInputDevices(whichPlayer)) {
+		return;
+	}
 	if (whichPlayer != Players::NoPlayer && m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB) {
 		if (!m_EnableMultiMouseKeyboard) {
 			m_MouseStates[0].analogAim.SetAbsRadAngle(angle);
@@ -472,6 +520,12 @@ void UInputMan::SetMouseValueAngle(float angle, int whichPlayer) {
 }
 
 void UInputMan::SetMousePos(const Vector& newPos, int whichPlayer) {
+	if (GetVirtualPlayerInput(whichPlayer)) {
+		m_VirtualGUIMousePositionOverrides[whichPlayer] = newPos / g_WindowMan.GetResMultiplier();
+	}
+	if (!MapToLocalInputDevices(whichPlayer)) {
+		return;
+	}
 	// Only mess with the mouse if the original mouse position is not above the screen and may be grabbing the title bar of the game window
 	if (!m_DisableMouseMoving && !m_TrapMousePos && ((whichPlayer == Players::NoPlayer) || (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB && !m_EnableMultiMouseKeyboard))) {
 		SDL_WarpMouseInWindow(g_WindowMan.GetWindow(), newPos.GetFloorIntX(), newPos.GetFloorIntY());
@@ -481,6 +535,9 @@ void UInputMan::SetMousePos(const Vector& newPos, int whichPlayer) {
 }
 
 const std::array<bool, MouseButtons::MAX_MOUSE_BUTTONS>& UInputMan::GetMouseState(int whichPlayer) const {
+	if (GetVirtualPlayerInput(whichPlayer)) {
+		return m_VirtualMouseStates[whichPlayer];
+	}
 	if (whichPlayer == Players::NoPlayer || !m_EnableMultiMouseKeyboard) {
 		return m_MouseStates.at(0).state;
 	}
@@ -494,6 +551,9 @@ const std::array<bool, MouseButtons::MAX_MOUSE_BUTTONS>& UInputMan::GetMouseStat
 	return m_MouseStates.at(0).state;
 }
 const std::array<bool, MouseButtons::MAX_MOUSE_BUTTONS>& UInputMan::GetMouseChange(int whichPlayer) const {
+	if (GetVirtualPlayerInput(whichPlayer)) {
+		return m_VirtualMouseChanges[whichPlayer];
+	}
 	if (whichPlayer == Players::NoPlayer || !m_EnableMultiMouseKeyboard) {
 		return m_MouseStates.at(0).change;
 	}
@@ -541,6 +601,9 @@ bool UInputMan::AnyMouseButtonPress(SDL_MouseID mouseID) const {
 }
 
 void UInputMan::TrapMousePos(bool trap, int whichPlayer) {
+	if (!MapToLocalInputDevices(whichPlayer)) {
+		return;
+	}
 	if (whichPlayer == Players::NoPlayer) {
 		m_TrapMousePos = trap;
 		SDL_SetWindowRelativeMouseMode(g_WindowMan.GetWindow(), trap);

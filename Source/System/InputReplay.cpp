@@ -28,6 +28,7 @@ bool InputReplay::s_FuzzInput = false;
 std::mt19937 InputReplay::s_FuzzRNG;
 std::array<PlayerInputFrame, Players::MaxPlayerCount> InputReplay::s_FuzzPreviousFrames;
 std::array<float, Players::MaxPlayerCount> InputReplay::s_FuzzAimAngles;
+std::array<Vector, Players::MaxPlayerCount> InputReplay::s_FuzzGUIMousePositions;
 
 namespace {
 	void WriteString(std::ostream& stream, const std::string& value) {
@@ -114,6 +115,7 @@ void InputReplay::SetFuzzInputSeed(uint32_t seed) {
 	s_FuzzRNG.seed(seed);
 	s_FuzzPreviousFrames.fill(PlayerInputFrame());
 	s_FuzzAimAngles.fill(0.0F);
+	s_FuzzGUIMousePositions.fill(Vector(static_cast<float>(c_DefaultResX / 2), static_cast<float>(c_DefaultResY / 2)));
 }
 
 PlayerInputFrame InputReplay::SampleRealInput(int player) {
@@ -181,6 +183,13 @@ PlayerInputFrame InputReplay::GenerateFuzzInput(int player) {
 
 	std::uniform_real_distribution<float> mouseMovement(-5.0F, 5.0F);
 	frame.MouseMovement = Vector(mouseMovement(s_FuzzRNG), mouseMovement(s_FuzzRNG));
+
+	// The menu mouse cursor wanders around the screen, so that fuzzing clicks the buttons of menus like the buy menu.
+	std::uniform_real_distribution<float> menuMouseMovement(-12.0F, 12.0F);
+	Vector& guiMousePosition = s_FuzzGUIMousePositions[player];
+	guiMousePosition.SetX(std::clamp(guiMousePosition.GetX() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResX - 1)));
+	guiMousePosition.SetY(std::clamp(guiMousePosition.GetY() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResY - 1)));
+	frame.GUIMousePosition = guiMousePosition;
 
 	s_FuzzPreviousFrames[player] = frame;
 	return frame;

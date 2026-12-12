@@ -72,7 +72,7 @@ namespace RTE {
 			Playing
 		};
 
-		static constexpr char c_FileMagic[8] = {'C', 'C', 'R', 'P', 'L', 'A', 'Y', '1'}; //!< What every replay file starts with. The digit is the format version.
+		static constexpr char c_FileMagic[8] = {'C', 'C', 'R', 'P', 'L', 'A', 'Y', '2'}; //!< What every replay file starts with. The digit is the format version.
 
 		static Mode s_Mode; //!< Whether input is being recorded, played back or neither.
 		static bool s_Failed; //!< Whether something went wrong with the replay.
@@ -84,6 +84,7 @@ namespace RTE {
 		static std::mt19937 s_FuzzRNG; //!< The random number generator for fuzzed input. Separate from the simulation's, which it mustn't disturb.
 		static std::array<PlayerInputFrame, Players::MaxPlayerCount> s_FuzzPreviousFrames; //!< The fuzzed input of the previous sim update, which the next one carries on from.
 		static std::array<float, Players::MaxPlayerCount> s_FuzzAimAngles; //!< The angle each fuzzed player is aiming at, which drifts around.
+		static std::array<Vector, Players::MaxPlayerCount> s_FuzzGUIMousePositions; //!< Where each fuzzed player has the menu mouse cursor, which wanders around the screen.
 
 		/// Opens the replay file, and quits the program if that fails.
 		/// @param replayFilePath The path of the replay file.
