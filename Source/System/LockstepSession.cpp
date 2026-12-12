@@ -17,6 +17,7 @@
 #include <cstring>
 #include <random>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -94,6 +95,7 @@ namespace {
 	RakNet::RakPeerInterface* s_Peer = nullptr; //!< This machine's RakNet peer.
 	RakNet::RakNetGUID s_HostGUID; //!< The host, for a joining machine.
 	std::array<RakNet::RakNetGUID, Players::MaxPlayerCount> s_PlayerGUIDs; //!< The machine each player plays from, for the host.
+	std::array<std::string, Players::MaxPlayerCount> s_PlayerIPAddresses; //!< The IP address each player's machine joined from, for the host. Kept, rather than looked up, as the connection may be gone by the time it's needed.
 	bool s_HostLeft = false; //!< Whether the host has left, for a joining machine.
 
 	/// Puts a message together, starting with its message ID. The data is in this machine's own byte order, which every machine has, as they all have to be the same platform.
@@ -495,6 +497,11 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			if (rejection.empty() && freePlayer == Players::NoPlayer) {
 				rejection = s_Started ? "The game has already started, and only players who were in it can rejoin." : "The game is full.";
 			}
+			// Taking the place of a player who isn't away yet means cutting off their connection, so it also has to come from the same address as that connection, as more evidence it's the same machine coming back.
+			std::string senderIPAddress = s_Peer->GetSystemAddressFromGuid(senderGUID).ToString(false);
+			if (rejection.empty() && s_Started && s_PlayerStates[freePlayer] != PlayerState::Away && s_PlayerIPAddresses[freePlayer] != senderIPAddress) {
+				rejection = "That player is still in the game, from somewhere else.";
+			}
 			if (!rejection.empty()) {
 				Send(MessageWriter(LockstepReject).WriteString(rejection), senderGUID);
 				s_Peer->CloseConnection(senderGUID, true);
@@ -511,9 +518,9 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				}
 			}
 			s_PlayerGUIDs[freePlayer] = senderGUID;
-			if (!s_Started) {
-				s_PlayerRejoinTokens[freePlayer] = MakeRejoinToken();
-			}
+			s_PlayerIPAddresses[freePlayer] = senderIPAddress;
+			// A new token every time, so one can only be used to rejoin once.
+			s_PlayerRejoinTokens[freePlayer] = MakeRejoinToken();
 			Send(MessageWriter(LockstepWelcome).Write(static_cast<int32_t>(freePlayer)).Write(static_cast<int32_t>(s_PlayerCount)).Write(s_PlayerRejoinTokens[freePlayer]), senderGUID);
 			if (s_Started) {
 				RejoinPlayer(freePlayer);
@@ -535,9 +542,15 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			}
 			s_LocalPlayer = player;
 			s_RejoinToken = rejoinToken;
-			// Kept in a file too, so this machine can rejoin if it crashes or gets closed, by starting again the same way.
-			if (std::ofstream tokenFile(GetRejoinTokenFilePath(), std::ios::trunc); tokenFile.is_open()) {
-				tokenFile << s_HostAddress << "\n" << s_RejoinToken << "\n" << s_Scenario;
+			// Kept in a file too, so this machine can rejoin if it crashes or gets closed, by starting again the same way. Only this user can read it, as it lets whoever has it rejoin as this player.
+			{
+				std::string tokenFilePath = GetRejoinTokenFilePath();
+				std::ofstream(tokenFilePath, std::ios::trunc).close();
+				std::error_code ignored;
+				std::filesystem::permissions(tokenFilePath, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace, ignored);
+				if (std::ofstream tokenFile(tokenFilePath, std::ios::trunc); tokenFile.is_open()) {
+					tokenFile << s_HostAddress << "\n" << s_RejoinToken << "\n" << s_Scenario;
+				}
 			}
 			std::cerr << "Lockstep: joined as player " << player + 1 << " of " << playerCount << "." << std::endl;
 			break;
