@@ -2,6 +2,9 @@
 
 #include "DeterminismChecker.h"
 
+#include <algorithm>
+#include <cmath>
+
 using namespace RTE;
 
 namespace {
@@ -70,5 +73,26 @@ bool PlayerInputFrame::Read(std::istream& stream) {
 	ReadValue(stream, MouseMovement.m_Y);
 	ReadValue(stream, GUIMousePosition.m_X);
 	ReadValue(stream, GUIMousePosition.m_Y);
+	Sanitize();
 	return static_cast<bool>(stream);
+}
+
+void PlayerInputFrame::Sanitize() {
+	auto sanitize = [](float& value, float min, float max) {
+		value = std::isfinite(value) ? std::clamp(value, min, max) : 0.0F;
+	};
+	// Analog values from sticks and the trapped mouse are within -1 to 1. Mouse movement and the menu mouse position are in pixels, which are well within these limits for any real screen.
+	sanitize(AnalogMove.m_X, -1.0F, 1.0F);
+	sanitize(AnalogMove.m_Y, -1.0F, 1.0F);
+	sanitize(AnalogAim.m_X, -1.0F, 1.0F);
+	sanitize(AnalogAim.m_Y, -1.0F, 1.0F);
+	sanitize(MouseMovement.m_X, -10000.0F, 10000.0F);
+	sanitize(MouseMovement.m_Y, -10000.0F, 10000.0F);
+	sanitize(GUIMousePosition.m_X, 0.0F, 10000.0F);
+	sanitize(GUIMousePosition.m_Y, 0.0F, 10000.0F);
+	sanitize(DigitalAimSpeed, 0.0F, 100.0F);
+	MouseWheelChange = std::clamp(MouseWheelChange, -100, 100);
+	if (Device >= InputDevice::DEVICE_COUNT) {
+		Device = InputDevice::DEVICE_KEYB_ONLY;
+	}
 }

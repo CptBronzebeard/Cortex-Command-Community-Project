@@ -124,6 +124,8 @@ PlayerInputFrame InputReplay::SampleRealInput(int player) {
 	if (g_ConsoleMan.IsEnabled() && !g_ConsoleMan.IsReadOnly()) {
 		frame = frame.WithoutInput();
 	}
+	// The machines this goes to, or the replay it's played back from, sanitize it when they read it, so this machine has to use exactly what they'll get. A gamepad axis can go a hair past -1, and the mouse can be off the window.
+	frame.Sanitize();
 	return frame;
 }
 
@@ -190,6 +192,7 @@ PlayerInputFrame InputReplay::GenerateFuzzInput(int player) {
 	guiMousePosition.SetX(std::clamp(guiMousePosition.GetX() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResX - 1)));
 	guiMousePosition.SetY(std::clamp(guiMousePosition.GetY() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResY - 1)));
 	frame.GUIMousePosition = guiMousePosition;
+	frame.Sanitize();
 
 	s_FuzzPreviousFrames[player] = frame;
 	return frame;

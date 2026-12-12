@@ -67,10 +67,14 @@ namespace RTE {
 		/// @param stream The stream to write to.
 		void Write(std::ostream& stream) const;
 
-		/// Reads a frame written by Write().
+		/// Reads a frame written by Write(), and sanitizes it, since it comes from another machine or a file.
 		/// @param stream The stream to read from.
 		/// @return Whether a whole frame could be read.
 		bool Read(std::istream& stream);
+
+		/// Makes every value in this frame one the game can take: numbers that aren't finite become 0, and everything is kept within the range it can have.
+		/// Frames come from other machines and replay files, and the simulation turns some of these values into integers or array indices, which out of range values would break.
+		void Sanitize();
 
 		bool operator==(const PlayerInputFrame& other) const = default;
 	};
