@@ -13,10 +13,17 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <iostream>
 #include <sstream>
 #include <thread>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 // RakNet comes last, since it includes Windows.h, whose macros clash with names in our headers.
 #include "RakPeerInterface.h"
@@ -28,15 +35,23 @@ using namespace RTE;
 LockstepSession::Role LockstepSession::s_Role = Role::None;
 bool LockstepSession::s_Failed = false;
 bool LockstepSession::s_Started = false;
+bool LockstepSession::s_CatchingUp = false;
 int LockstepSession::s_PlayerCount = 1;
 int LockstepSession::s_LocalPlayer = Players::NoPlayer;
 int LockstepSession::s_InputDelay = LockstepSession::c_AutomaticInputDelay;
 std::string LockstepSession::s_Scenario;
 int64_t LockstepSession::s_StartSimUpdate = 0;
+std::vector<std::string> LockstepSession::s_RelaunchCommand;
 bool LockstepSession::s_FuzzInput = false;
 std::map<int64_t, LockstepSession::SimUpdateInput> LockstepSession::s_Input;
 std::map<int64_t, uint64_t> LockstepSession::s_LocalStateHashes;
 std::map<int64_t, std::map<int, uint64_t>> LockstepSession::s_RemoteStateHashes;
+std::vector<std::array<PlayerInputFrame, Players::MaxPlayerCount>> LockstepSession::s_InputHistory;
+std::array<LockstepSession::PlayerState, Players::MaxPlayerCount> LockstepSession::s_PlayerStates;
+std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerLiveFrom;
+std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerProgress;
+std::array<std::vector<int64_t>, Players::MaxPlayerCount> LockstepSession::s_PlayerResyncTimes;
+int64_t LockstepSession::s_RejoinHistorySimUpdates = 0;
 int64_t LockstepSession::s_WaitingSince = -1;
 
 namespace {
@@ -49,19 +64,26 @@ namespace {
 		LockstepInput, //!< A joining machine's input for a sim update: the sim update, the input frame.
 		LockstepSimUpdateInput, //!< The host sends everyone's input for a sim update: the sim update, an input frame for each player.
 		LockstepStateHash, //!< A joining machine's simulation state hash after a sim update: the sim update, the hash.
-		LockstepDesync //!< The host tells everyone a machine desynced: the sim update, the player.
+		LockstepResync, //!< The host tells a machine that desynced to restart and catch up: the sim update it desynced at.
+		LockstepRejoin, //!< The host lets a machine rejoin a game that's going: the input delay, how many sim updates of input it'll send to catch up with.
+		LockstepInputHistory, //!< The host sends a rejoining machine input to catch up with: the first sim update, how many there are, an input frame for each player of each.
+		LockstepCaughtUp //!< A rejoined machine has caught up with the host: the last sim update it ran.
 	};
-	static_assert(ID_USER_PACKET_ENUM + 100 + 7 <= 255, "Lockstep message IDs don't fit in a byte!");
+	static_assert(ID_USER_PACKET_ENUM + 100 + 10 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 2; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 3; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
 	constexpr int64_t c_MaxSimUpdatesAhead = 600; //!< How far past the sim update being run anything sent in is taken. Nothing a well-behaved machine sends gets near it, and it keeps a misbehaving one from filling up memory.
+	constexpr int64_t c_InputHistoryChunkSize = 1000; //!< How many sim updates of input go in each message to a rejoining machine.
+	constexpr int c_MaxResyncs = 3; //!< How many times a machine can resync within c_ResyncWindowMS before the game gives up on it.
+	constexpr int64_t c_ResyncWindowMS = 5 * 60 * 1000;
+	constexpr int64_t c_CatchingUpStateHashInterval = 60; //!< How many sim updates a catching up machine goes between telling the host how far it's got.
+	constexpr int64_t c_HostStopWaitMS = 30000; //!< How long the host waits for the others to get through the input it sent before leaving.
 
 	RakNet::RakPeerInterface* s_Peer = nullptr; //!< This machine's RakNet peer.
 	RakNet::RakNetGUID s_HostGUID; //!< The host, for a joining machine.
 	std::array<RakNet::RakNetGUID, Players::MaxPlayerCount> s_PlayerGUIDs; //!< The machine each player plays from, for the host.
-	std::array<bool, Players::MaxPlayerCount> s_PlayerJoined{}; //!< Whether each player has joined, for the host.
 	bool s_HostLeft = false; //!< Whether the host has left, for a joining machine.
 
 	/// Puts a message together, starting with its message ID. The data is in this machine's own byte order, which every machine has, as they all have to be the same platform.
@@ -214,13 +236,19 @@ bool LockstepSession::SimUpdateInput::IsComplete(int playerCount) const {
 	return true;
 }
 
+void LockstepSession::SetRelaunchCommand(int argCount, char** argValue) {
+	s_RelaunchCommand.assign(argValue, argValue + argCount);
+}
+
 void LockstepSession::StartHosting(unsigned short port, int playerCount, int inputDelay, const std::string& scenario) {
 	s_PlayerCount = std::clamp(playerCount, 1, static_cast<int>(Players::MaxPlayerCount));
 	s_InputDelay = inputDelay == c_AutomaticInputDelay ? c_AutomaticInputDelay : std::max(1, inputDelay);
 	s_Scenario = scenario;
 	s_LocalPlayer = Players::PlayerOne;
-	s_PlayerJoined.fill(false);
-	s_PlayerJoined[Players::PlayerOne] = true;
+	s_PlayerStates.fill(PlayerState::NotJoined);
+	s_PlayerStates[Players::PlayerOne] = PlayerState::Live;
+	s_PlayerLiveFrom.fill(1);
+	s_PlayerProgress.fill(0);
 
 	s_Peer = RakNet::RakPeerInterface::GetInstance();
 	RakNet::SocketDescriptor socketDescriptor(port, nullptr);
@@ -230,7 +258,8 @@ void LockstepSession::StartHosting(unsigned short port, int playerCount, int inp
 		RTEError::ShowMessageBox("Failed to start hosting a lockstep game on port " + std::to_string(port) + "!");
 		std::exit(EXIT_FAILURE);
 	}
-	s_Peer->SetMaximumIncomingConnections(static_cast<unsigned short>(s_PlayerCount - 1));
+	// Room for one more connection than there are other players, so a machine can rejoin before its old connection has timed out.
+	s_Peer->SetMaximumIncomingConnections(static_cast<unsigned short>(s_PlayerCount));
 	s_Role = Role::Host;
 	std::cerr << "Lockstep: hosting on port " << port << " for " << s_PlayerCount << " players." << std::endl;
 }
@@ -259,7 +288,7 @@ int64_t LockstepSession::GetGameSimUpdate() {
 	return g_TimerMan.GetSimUpdateCount() - s_StartSimUpdate;
 }
 
-void LockstepSession::StartGame() {
+void LockstepSession::StartGame(bool rejoining) {
 	if (s_Role == Role::Host && s_InputDelay == c_AutomaticInputDelay) {
 		// Input has to get to the host and back out to everyone before it's needed, which takes the round trip time of the slowest connection, plus some leeway for the time between sim updates and the ping varying.
 		int worstPing = 0;
@@ -274,17 +303,20 @@ void LockstepSession::StartGame() {
 	}
 	s_Started = true;
 	s_StartSimUpdate = g_TimerMan.GetSimUpdateCount();
-	// Nobody could have sent input for the sim updates before the input delay is up, so everyone starts out with none for them.
-	for (int64_t simUpdate = 1; simUpdate <= s_InputDelay; ++simUpdate) {
-		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-			s_Input[simUpdate].Frames[player] = PlayerInputFrame();
+	if (!rejoining) {
+		// Nobody could have sent input for the sim updates before the input delay is up, so everyone starts out with none for them.
+		for (int64_t simUpdate = 1; simUpdate <= s_InputDelay; ++simUpdate) {
+			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+				s_Input[simUpdate].Frames[player] = PlayerInputFrame();
+			}
 		}
 	}
 	if (s_Role == Role::Host) {
 		Send(MessageWriter(LockstepStart).Write(static_cast<int32_t>(s_InputDelay)), RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 	}
-	g_ConsoleMan.PrintString("SYSTEM: The lockstep game has started, playing as player " + std::to_string(s_LocalPlayer + 1) + " of " + std::to_string(s_PlayerCount) + ".");
-	std::cerr << "Lockstep: the game has started, playing as player " << s_LocalPlayer + 1 << " of " << s_PlayerCount << "." << std::endl;
+	std::string message = rejoining ? "Rejoined the lockstep game as player " + std::to_string(s_LocalPlayer + 1) + ", catching up with " + std::to_string(s_RejoinHistorySimUpdates) + " sim updates." : "The lockstep game has started, playing as player " + std::to_string(s_LocalPlayer + 1) + " of " + std::to_string(s_PlayerCount) + ".";
+	g_ConsoleMan.PrintString("SYSTEM: " + message);
+	std::cerr << "Lockstep: " << message << std::endl;
 }
 
 void LockstepSession::Update() {
@@ -315,22 +347,29 @@ void LockstepSession::Update() {
 					s_HostLeft = true;
 				} else {
 					for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-						if (s_PlayerJoined[player] && player != s_LocalPlayer && s_PlayerGUIDs[player] == packet->guid) {
-							Fail("Player " + std::to_string(player + 1) + " left the game.");
+						if (player != s_LocalPlayer && s_PlayerStates[player] != PlayerState::NotJoined && s_PlayerGUIDs[player] == packet->guid) {
+							if (!s_Started) {
+								s_PlayerStates[player] = PlayerState::NotJoined;
+							} else if (s_PlayerStates[player] != PlayerState::Away) {
+								// The game goes on without them, and they can rejoin.
+								s_PlayerStates[player] = PlayerState::Away;
+								g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " left the game. They can rejoin.");
+								std::cerr << "Lockstep: player " << player + 1 << " left the game." << std::endl;
+							}
 						}
 					}
 				}
 				break;
 			default:
-				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepDesync) {
+				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepCaughtUp) {
 					HandleMessage(packet->data, packet->length, packet->guid.g);
 				}
 				break;
 		}
 	}
 
-	if (s_Role == Role::Host && !s_Started && !s_Failed && std::all_of(s_PlayerJoined.begin(), s_PlayerJoined.begin() + s_PlayerCount, [](bool joined) { return joined; })) {
-		StartGame();
+	if (s_Role == Role::Host && !s_Started && !s_Failed && std::all_of(s_PlayerStates.begin(), s_PlayerStates.begin() + s_PlayerCount, [](PlayerState state) { return state == PlayerState::Live; })) {
+		StartGame(false);
 	}
 
 	// Waiting for input is all a headless run does then, which doesn't need to take a whole CPU core.
@@ -344,7 +383,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 
 	auto playerOfSender = [sender]() {
 		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-			if (s_PlayerJoined[player] && player != s_LocalPlayer && s_PlayerGUIDs[player].g == sender) {
+			if (player != s_LocalPlayer && s_PlayerStates[player] != PlayerState::NotJoined && s_PlayerGUIDs[player].g == sender) {
 				return player;
 			}
 		}
@@ -358,6 +397,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepHello:
 		case LockstepInput:
 		case LockstepStateHash:
+		case LockstepCaughtUp:
 			if (s_Role != Role::Host) {
 				return;
 			}
@@ -386,19 +426,19 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			} else if (resX != g_WindowMan.GetResX() || resY != g_WindowMan.GetResY()) {
 				// Menus like the buy menu are laid out by the game resolution, and what a mouse click hits has to be the same everywhere. The window can still be scaled up differently.
 				rejection = "Its game resolution is " + std::to_string(resX) + "x" + std::to_string(resY) + ", but the host's is " + std::to_string(g_WindowMan.GetResX()) + "x" + std::to_string(g_WindowMan.GetResY()) + ". Everyone has to play at the same game resolution.";
-			} else if (s_Started) {
-				rejection = "The game has already started.";
-			} else if (playerOfSender() != Players::NoPlayer) {
+			} else if (playerOfSender() != Players::NoPlayer && s_PlayerStates[playerOfSender()] != PlayerState::Away) {
 				rejection = "It has already joined.";
 			}
+			// Before the game starts, a machine takes a player nobody has joined as yet. After, it takes the place of one that's gone.
+			PlayerState freeState = s_Started ? PlayerState::Away : PlayerState::NotJoined;
 			int freePlayer = Players::NoPlayer;
 			for (int player = Players::PlayerOne; player < s_PlayerCount && freePlayer == Players::NoPlayer; ++player) {
-				if (!s_PlayerJoined[player]) {
+				if (player != s_LocalPlayer && s_PlayerStates[player] == freeState) {
 					freePlayer = player;
 				}
 			}
 			if (rejection.empty() && freePlayer == Players::NoPlayer) {
-				rejection = "The game is full.";
+				rejection = s_Started ? "The game has already started, and nobody is away to rejoin as." : "The game is full.";
 			}
 			if (!rejection.empty()) {
 				Send(MessageWriter(LockstepReject).WriteString(rejection), senderGUID);
@@ -406,11 +446,16 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				g_ConsoleMan.PrintString("SYSTEM: Turned away a machine trying to join: " + rejection);
 				break;
 			}
-			s_PlayerJoined[freePlayer] = true;
 			s_PlayerGUIDs[freePlayer] = senderGUID;
 			Send(MessageWriter(LockstepWelcome).Write(static_cast<int32_t>(freePlayer)).Write(static_cast<int32_t>(s_PlayerCount)), senderGUID);
-			g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(freePlayer + 1) + " joined.");
-			std::cerr << "Lockstep: player " << freePlayer + 1 << " joined." << std::endl;
+			if (s_Started) {
+				RejoinPlayer(freePlayer);
+			} else {
+				s_PlayerStates[freePlayer] = PlayerState::Live;
+				s_PlayerLiveFrom[freePlayer] = 1;
+				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(freePlayer + 1) + " joined.");
+				std::cerr << "Lockstep: player " << freePlayer + 1 << " joined." << std::endl;
+			}
 			break;
 		}
 		case LockstepWelcome: {
@@ -421,7 +466,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				break;
 			}
 			s_LocalPlayer = player;
-			std::cerr << "Lockstep: joined as player " << player + 1 << " of " << playerCount << ", waiting for the others." << std::endl;
+			std::cerr << "Lockstep: joined as player " << player + 1 << " of " << playerCount << "." << std::endl;
 			break;
 		}
 		case LockstepReject:
@@ -433,9 +478,42 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				Fail("The host sent a broken start.");
 				break;
 			}
-			if (s_Role == Role::Client && !s_Started && s_LocalPlayer != Players::NoPlayer) {
+			if (!s_Started && s_LocalPlayer != Players::NoPlayer) {
 				s_InputDelay = inputDelay;
-				StartGame();
+				StartGame(false);
+			}
+			break;
+		}
+		case LockstepRejoin: {
+			int32_t inputDelay = reader.Read<int32_t>();
+			int64_t historySimUpdates = reader.Read<int64_t>();
+			if (!reader.IsValid() || inputDelay < 1 || inputDelay > c_MaxSimUpdatesAhead || historySimUpdates < 0) {
+				Fail("The host sent a broken rejoin.");
+				break;
+			}
+			if (!s_Started && s_LocalPlayer != Players::NoPlayer) {
+				s_InputDelay = inputDelay;
+				s_RejoinHistorySimUpdates = historySimUpdates;
+				s_CatchingUp = true;
+				StartGame(true);
+			}
+			break;
+		}
+		case LockstepInputHistory: {
+			int64_t firstSimUpdate = reader.Read<int64_t>();
+			int32_t count = reader.Read<int32_t>();
+			if (!reader.IsValid() || firstSimUpdate < 1 || count < 0 || count > c_InputHistoryChunkSize || firstSimUpdate + count - 1 > s_RejoinHistorySimUpdates) {
+				Fail("The host sent broken input to catch up with.");
+				break;
+			}
+			for (int64_t simUpdate = firstSimUpdate; simUpdate < firstSimUpdate + count; ++simUpdate) {
+				SimUpdateInput input;
+				for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+					input.Frames[player] = reader.ReadFrame();
+				}
+				if (reader.IsValid() && simUpdate > GetGameSimUpdate()) {
+					s_Input[simUpdate] = input;
+				}
 			}
 			break;
 		}
@@ -444,7 +522,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			PlayerInputFrame frame = reader.ReadFrame();
 			int player = playerOfSender();
 			// Input only ever comes for the sim updates up to the input delay away from the one the machine is running, which can't be ahead of the host.
-			if (reader.IsValid() && player != Players::NoPlayer && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + s_InputDelay + c_MaxSimUpdatesAhead) {
+			// It's only used from when the player is playing, and the host has left it empty before that.
+			if (reader.IsValid() && player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::Live && simUpdate >= s_PlayerLiveFrom[player] && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + s_InputDelay + c_MaxSimUpdatesAhead) {
 				s_Input[simUpdate].Frames[player] = frame;
 			}
 			break;
@@ -455,7 +534,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
 				input.Frames[player] = reader.ReadFrame();
 			}
-			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + c_MaxSimUpdatesAhead) {
+			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= std::max(GetGameSimUpdate(), s_RejoinHistorySimUpdates) + c_MaxSimUpdatesAhead) {
 				s_Input[simUpdate] = input;
 			}
 			break;
@@ -464,20 +543,58 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			int64_t simUpdate = reader.Read<int64_t>();
 			uint64_t hash = reader.Read<uint64_t>();
 			int player = playerOfSender();
-			if (reader.IsValid() && player != Players::NoPlayer) {
-				CheckRemoteStateHash(simUpdate, player, hash);
+			if (reader.IsValid() && player != Players::NoPlayer && simUpdate <= GetGameSimUpdate() + c_MaxSimUpdatesAhead) {
+				s_PlayerProgress[player] = std::max(s_PlayerProgress[player], simUpdate);
+				// A machine that isn't playing right now, like one catching up, isn't checked, and its hashes from before it went away are stale.
+				if (s_PlayerStates[player] == PlayerState::Live) {
+					CheckRemoteStateHash(simUpdate, player, hash);
+				}
 			}
 			break;
 		}
-		case LockstepDesync: {
+		case LockstepCaughtUp: {
 			int64_t simUpdate = reader.Read<int64_t>();
-			int32_t player = reader.Read<int32_t>();
-			Fail("Player " + std::to_string(player + 1) + "'s game stopped matching the host's at sim update " + std::to_string(simUpdate) + ".");
+			int player = playerOfSender();
+			if (reader.IsValid() && player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::CatchingUp && simUpdate <= GetGameSimUpdate()) {
+				// The machine sends its input from the sim update the input delay after the next one it runs. If the host is already past that, it goes from the next one the host runs, and the machine's input for the ones in between goes unused.
+				s_PlayerStates[player] = PlayerState::Live;
+				s_PlayerLiveFrom[player] = std::max(simUpdate + 1 + s_InputDelay, GetGameSimUpdate() + 1);
+				s_PlayerProgress[player] = std::max(s_PlayerProgress[player], simUpdate);
+				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " caught up and is back in the game.");
+				std::cerr << "Lockstep: player " << player + 1 << " caught up at sim update " << simUpdate << ", and plays again from sim update " << s_PlayerLiveFrom[player] << "." << std::endl;
+			}
+			break;
+		}
+		case LockstepResync: {
+			int64_t simUpdate = reader.Read<int64_t>();
+			std::cerr << "Lockstep: this machine's game stopped matching the host's at sim update " << simUpdate << ", so it's restarting to catch up again." << std::endl;
+			Relaunch();
 			break;
 		}
 		default:
 			break;
 	}
+}
+
+void LockstepSession::RejoinPlayer(int player) {
+	s_PlayerStates[player] = PlayerState::CatchingUp;
+	s_PlayerProgress[player] = 0;
+
+	int64_t historySimUpdates = static_cast<int64_t>(s_InputHistory.size());
+	Send(MessageWriter(LockstepRejoin).Write(static_cast<int32_t>(s_InputDelay)).Write(historySimUpdates), s_PlayerGUIDs[player]);
+	for (int64_t firstSimUpdate = 1; firstSimUpdate <= historySimUpdates; firstSimUpdate += c_InputHistoryChunkSize) {
+		int64_t count = std::min(c_InputHistoryChunkSize, historySimUpdates - firstSimUpdate + 1);
+		MessageWriter message(LockstepInputHistory);
+		message.Write(firstSimUpdate).Write(static_cast<int32_t>(count));
+		for (int64_t simUpdate = firstSimUpdate; simUpdate < firstSimUpdate + count; ++simUpdate) {
+			for (int otherPlayer = Players::PlayerOne; otherPlayer < s_PlayerCount; ++otherPlayer) {
+				message.WriteFrame(s_InputHistory[simUpdate - 1][otherPlayer]);
+			}
+		}
+		Send(message, s_PlayerGUIDs[player]);
+	}
+	g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " rejoined, and is catching up.");
+	std::cerr << "Lockstep: player " << player + 1 << " rejoined, catching up with " << historySimUpdates << " sim updates." << std::endl;
 }
 
 bool LockstepSession::ReadyForNextSimUpdate() {
@@ -488,11 +605,31 @@ bool LockstepSession::ReadyForNextSimUpdate() {
 		return false;
 	}
 
-	auto input = s_Input.find(GetGameSimUpdate() + 1);
+	int64_t nextSimUpdate = GetGameSimUpdate() + 1;
+	if (s_Role == Role::Host) {
+		// Players who aren't playing right now get no input, so the game goes on without waiting for them.
+		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+			if (s_PlayerStates[player] != PlayerState::Live || nextSimUpdate < s_PlayerLiveFrom[player]) {
+				std::optional<PlayerInputFrame>& frame = s_Input[nextSimUpdate].Frames[player];
+				if (!frame.has_value()) {
+					frame = PlayerInputFrame();
+				}
+			}
+		}
+	}
+
+	auto input = s_Input.find(nextSimUpdate);
 	bool ready = input != s_Input.end() && input->second.IsComplete(s_PlayerCount);
 	if (ready) {
 		s_WaitingSince = -1;
 	} else {
+		if (s_CatchingUp && nextSimUpdate > s_RejoinHistorySimUpdates) {
+			// Ran through all the input the host had when this machine rejoined, and whatever came since, so it's caught up.
+			s_CatchingUp = false;
+			Send(MessageWriter(LockstepCaughtUp).Write(GetGameSimUpdate()), s_HostGUID);
+			g_ConsoleMan.PrintString("SYSTEM: Caught up with the game.");
+			std::cerr << "Lockstep: caught up at sim update " << GetGameSimUpdate() << "." << std::endl;
+		}
 		if (s_WaitingSince < 0) {
 			s_WaitingSince = GetRealTimeMS();
 		}
@@ -521,27 +658,33 @@ void LockstepSession::BeginSimUpdate() {
 
 	g_UInputMan.ClearVirtualPlayerInput();
 
-	// This machine's input goes to the sim update the input delay away, by when it'll have got to everyone.
-	PlayerInputFrame localInput = GetLocalInput();
-	int64_t localInputSimUpdate = simUpdate + s_InputDelay;
+	std::array<PlayerInputFrame, Players::MaxPlayerCount> frames{};
+	for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+		frames[player] = *input->second.Frames[player];
+	}
+
 	if (s_Role == Role::Host) {
-		s_Input[localInputSimUpdate].Frames[s_LocalPlayer] = localInput;
+		RTEAssert(static_cast<int64_t>(s_InputHistory.size()) == simUpdate - 1, "The lockstep input history is missing sim updates!");
+		s_InputHistory.push_back(frames);
+
+		// This machine's input goes to the sim update the input delay away, by when it'll have got to everyone.
+		s_Input[simUpdate + s_InputDelay].Frames[s_LocalPlayer] = GetLocalInput();
 
 		MessageWriter message(LockstepSimUpdateInput);
 		message.Write(simUpdate);
 		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-			message.WriteFrame(*input->second.Frames[player]);
+			message.WriteFrame(frames[player]);
 		}
 		Send(message, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
-	} else {
-		Send(MessageWriter(LockstepInput).Write(localInputSimUpdate).WriteFrame(localInput), s_HostGUID);
+	} else if (!s_CatchingUp) {
+		// While catching up, this player's input was decided long ago, so there's none to send.
+		Send(MessageWriter(LockstepInput).Write(simUpdate + s_InputDelay).WriteFrame(GetLocalInput()), s_HostGUID);
 	}
 
 	StateHasher inputHasher;
 	for (int player = Players::PlayerOne; player < Players::MaxPlayerCount; ++player) {
-		PlayerInputFrame frame = player < s_PlayerCount ? *input->second.Frames[player] : PlayerInputFrame();
-		g_UInputMan.SetVirtualPlayerInput(player, frame);
-		frame.AddToHash(inputHasher);
+		g_UInputMan.SetVirtualPlayerInput(player, frames[player]);
+		frames[player].AddToHash(inputHasher);
 	}
 	DeterminismCheck("Player input", inputHasher.GetHash());
 
@@ -567,12 +710,17 @@ void LockstepSession::EndSimUpdate() {
 	s_LocalStateHashes.erase(s_LocalStateHashes.begin(), s_LocalStateHashes.lower_bound(simUpdate - c_StateHashesKept));
 
 	if (s_Role == Role::Client) {
-		Send(MessageWriter(LockstepStateHash).Write(simUpdate).Write(hash), s_HostGUID);
+		// A catching up machine only tells the host how far it's got now and then, as it runs through sim updates far faster than they'd be worth checking.
+		if (!s_CatchingUp || simUpdate % c_CatchingUpStateHashInterval == 0) {
+			Send(MessageWriter(LockstepStateHash).Write(simUpdate).Write(hash), s_HostGUID);
+		}
 	} else if (auto remoteHashes = s_RemoteStateHashes.find(simUpdate); remoteHashes != s_RemoteStateHashes.end()) {
 		std::map<int, uint64_t> hashesToCheck = std::move(remoteHashes->second);
 		s_RemoteStateHashes.erase(remoteHashes);
 		for (const auto& [player, remoteHash]: hashesToCheck) {
-			CheckRemoteStateHash(simUpdate, player, remoteHash);
+			if (s_PlayerStates[player] == PlayerState::Live) {
+				CheckRemoteStateHash(simUpdate, player, remoteHash);
+			}
 		}
 	}
 }
@@ -587,37 +735,109 @@ void LockstepSession::CheckRemoteStateHash(int64_t simUpdate, int player, uint64
 		return;
 	}
 	if (localHash->second != hash) {
-		Send(MessageWriter(LockstepDesync).Write(simUpdate).Write(static_cast<int32_t>(player)), RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
-		Fail("Player " + std::to_string(player + 1) + "'s game stopped matching the host's at sim update " + std::to_string(simUpdate) + ".");
+		ResyncPlayer(player, simUpdate);
 	}
 }
 
-std::string LockstepSession::GetWaitingText() {
+void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
+	// A machine that keeps desyncing has something that keeps it from playing out the same, which catching up again won't fix.
+	int64_t now = GetRealTimeMS();
+	std::vector<int64_t>& resyncTimes = s_PlayerResyncTimes[player];
+	std::erase_if(resyncTimes, [now](int64_t resyncTime) { return now - resyncTime > c_ResyncWindowMS; });
+	resyncTimes.push_back(now);
+	if (static_cast<int>(resyncTimes.size()) > c_MaxResyncs) {
+		Fail("Player " + std::to_string(player + 1) + "'s game keeps desyncing from the host's, most recently at sim update " + std::to_string(simUpdate) + ".");
+		return;
+	}
+
+	g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + "'s game stopped matching the host's at sim update " + std::to_string(simUpdate) + ". They're restarting to catch up again.");
+	std::cerr << "Lockstep: player " << player + 1 << " desynced at sim update " << simUpdate << ", having them restart and catch up." << std::endl;
+	Send(MessageWriter(LockstepResync).Write(simUpdate), s_PlayerGUIDs[player]);
+
+	// The game goes on without them until they're back. Whatever input of theirs came in for later on is dropped, as it's from a game that went wrong.
+	s_PlayerStates[player] = PlayerState::Away;
+	for (auto& [inputSimUpdate, input]: s_Input) {
+		if (inputSimUpdate > GetGameSimUpdate()) {
+			input.Frames[player].reset();
+		}
+	}
+	for (auto& [hashSimUpdate, hashes]: s_RemoteStateHashes) {
+		hashes.erase(player);
+	}
+}
+
+void LockstepSession::Relaunch() {
+	if (s_RelaunchCommand.empty()) {
+		Fail("This machine's game stopped matching the host's, and it can't restart to catch up again.");
+		return;
+	}
+	// Leave right away so the host knows, and don't desync on purpose again when testing.
+	SendDelayedMessages(true);
+	s_Peer->Shutdown(300);
+	RakNet::RakPeerInterface::DestroyInstance(s_Peer);
+	s_Peer = nullptr;
+#ifdef _WIN32
+	_putenv_s("CCCP_LOCKSTEP_DESYNC_AT", "");
+#else
+	unsetenv("CCCP_LOCKSTEP_DESYNC_AT");
+#endif
+	std::cerr << std::flush;
+
+	std::vector<char*> arguments;
+	for (std::string& argument: s_RelaunchCommand) {
+		arguments.push_back(argument.data());
+	}
+	arguments.push_back(nullptr);
+#ifdef _WIN32
+	_execv(arguments[0], arguments.data());
+#else
+	execv(arguments[0], arguments.data());
+#endif
+	// The exec functions only return when they fail.
+	s_Role = Role::None;
+	Fail("This machine's game stopped matching the host's, and restarting to catch up again failed.");
+}
+
+std::string LockstepSession::GetStatusText() {
 	if (!IsActive() || s_Failed) {
 		return "";
 	}
 	if (!s_Started) {
 		if (s_Role == Role::Host) {
-			int joined = static_cast<int>(std::count(s_PlayerJoined.begin(), s_PlayerJoined.begin() + s_PlayerCount, true));
+			int joined = static_cast<int>(std::count(s_PlayerStates.begin(), s_PlayerStates.begin() + s_PlayerCount, PlayerState::Live));
 			return "Waiting for players to join: " + std::to_string(joined) + " of " + std::to_string(s_PlayerCount) + ".";
 		}
 		return s_LocalPlayer == Players::NoPlayer ? "Connecting to the host..." : "Waiting for the other players to join...";
 	}
-	// Short waits are just the network doing its thing, and not worth showing.
-	if (s_WaitingSince < 0 || GetRealTimeMS() - s_WaitingSince < 500) {
-		return "";
+	if (s_CatchingUp) {
+		return "Catching up with the game: " + std::to_string(GetGameSimUpdate()) + " of " + std::to_string(std::max(s_RejoinHistorySimUpdates, GetGameSimUpdate())) + "...";
 	}
-	if (s_Role == Role::Client) {
-		return "Waiting for the host...";
-	}
-	std::string waitingFor;
-	auto input = s_Input.find(GetGameSimUpdate() + 1);
-	for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-		if (input == s_Input.end() || !input->second.Frames[player].has_value()) {
-			waitingFor += (waitingFor.empty() ? "" : ", ") + std::to_string(player + 1);
+	std::string status;
+	if (s_Role == Role::Host) {
+		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+			if (s_PlayerStates[player] == PlayerState::Away) {
+				status += "Player " + std::to_string(player + 1) + " is away. ";
+			} else if (s_PlayerStates[player] == PlayerState::CatchingUp) {
+				status += "Player " + std::to_string(player + 1) + " is catching up (" + std::to_string(s_PlayerProgress[player]) + " of " + std::to_string(GetGameSimUpdate()) + "). ";
+			}
 		}
 	}
-	return "Waiting for player " + waitingFor + "...";
+	// Short waits are just the network doing its thing, and not worth showing.
+	if (s_WaitingSince >= 0 && GetRealTimeMS() - s_WaitingSince >= 500) {
+		if (s_Role == Role::Client) {
+			status += "Waiting for the host...";
+		} else {
+			std::string waitingFor;
+			auto input = s_Input.find(GetGameSimUpdate() + 1);
+			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+				if (input == s_Input.end() || !input->second.Frames[player].has_value()) {
+					waitingFor += (waitingFor.empty() ? "" : ", ") + std::to_string(player + 1);
+				}
+			}
+			status += "Waiting for player " + waitingFor + "...";
+		}
+	}
+	return status;
 }
 
 void LockstepSession::Fail(const std::string& message) {
@@ -635,7 +855,24 @@ void LockstepSession::Stop() {
 	if (!s_Peer) {
 		return;
 	}
-	// Give what's still queued up for the others, like the host's last input, a moment to get out before disconnecting.
+	if (s_Role == Role::Host && s_Started && !s_Failed) {
+		// The others are a little behind, and may be catching up, so give them a while to get through all the input sent to them before leaving, or they'd be left waiting for input that never comes.
+		int64_t finalSimUpdate = GetGameSimUpdate();
+		int64_t giveUpAt = GetRealTimeMS() + c_HostStopWaitMS;
+		while (GetRealTimeMS() < giveUpAt && !s_Failed) {
+			Update();
+			bool everyoneDone = true;
+			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+				if (player != s_LocalPlayer && (s_PlayerStates[player] == PlayerState::Live || s_PlayerStates[player] == PlayerState::CatchingUp) && s_PlayerProgress[player] < finalSimUpdate) {
+					everyoneDone = false;
+				}
+			}
+			if (everyoneDone) {
+				break;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
 	SendDelayedMessages(true);
 	s_Peer->Shutdown(s_Role == Role::Host ? 1000 : 300);
 	RakNet::RakPeerInterface::DestroyInstance(s_Peer);

@@ -1,5 +1,8 @@
 #include "TimerMan.h"
 
+#include <chrono>
+#include <thread>
+
 #include "Constants.h"
 #include "PerformanceMan.h"
 #include "SettingsMan.h"
@@ -79,11 +82,24 @@ void TimerMan::UpdateSim() {
 
 void TimerMan::Update() {
 	long long prevTime = m_RealTimeTicks;
-	if (System::IsInHeadlessMode()) {
-		// With nothing being presented there's no point in waiting on real time, so act as if exactly one sim update's worth of it passes between each update.
+	// For testing things that depend on how fast the simulation goes compared to real time, like catching up with a lockstep game, the CCCP_HEADLESS_REAL_TIME environment variable keeps a headless run to real time too.
+	static const bool headlessInRealTime = std::getenv("CCCP_HEADLESS_REAL_TIME") != nullptr;
+	if (System::IsInHeadlessMode() && headlessInRealTime && !m_FastForward) {
+		// Nothing waits on the display when headless, so without this the game loop would spin so fast that no time passes at all between updates.
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	if ((System::IsInHeadlessMode() && !headlessInRealTime) || m_FastForward) {
+		// With nothing being presented there's no point in waiting on real time, so act as if exactly one sim update's worth of it passes between each update. The same goes for fast forwarding.
 		m_RealTimeTicks += m_DeltaTime;
+		m_RealTimeWasVirtual = true;
 	} else {
-		m_RealTimeTicks = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - m_StartTime).count();
+		long long clockTicks = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - m_StartTime).count();
+		if (m_RealTimeWasVirtual) {
+			// Fast forwarding got the real time ahead of the clock, so it goes on from where it got to, rather than jumping back.
+			m_RealTimeClockOffset = m_RealTimeTicks + 1 - clockTicks;
+			m_RealTimeWasVirtual = false;
+		}
+		m_RealTimeTicks = clockTicks + m_RealTimeClockOffset;
 	}
 
 	// Cap timeIncrease if too long (as when the app went out of focus), to c_RealToSimCap.

@@ -936,9 +936,9 @@ void FrameMan::Draw() {
 	}
 
 	// In a lockstep game, say what the game is waiting on, like players joining or another machine's input, so it doesn't just look frozen.
-	if (std::string waitingText = LockstepSession::GetWaitingText(); !waitingText.empty()) {
+	if (std::string statusText = LockstepSession::GetStatusText(); !statusText.empty()) {
 		AllegroBitmap backBufferGUIBitmap(m_BackBuffer8.get());
-		GetLargeFont()->DrawAligned(&backBufferGUIBitmap, m_BackBuffer8->w / 2, (m_BackBuffer8->h / 2) + 40, waitingText, GUIFont::Centre);
+		GetLargeFont()->DrawAligned(&backBufferGUIBitmap, m_BackBuffer8->w / 2, (m_BackBuffer8->h / 2) + 40, statusText, GUIFont::Centre);
 	}
 
 	rlEnableDepthTest();

@@ -477,6 +477,9 @@ void RunGameLoop() {
 			g_WindowMan.ClearBackbuffer();
 		}
 
+		// While catching up with a lockstep game, the simulation runs as fast as it can, and only gets drawn now and then.
+		const bool catchingUp = LockstepSession::IsCatchingUp();
+		g_TimerMan.SetFastForward(catchingUp);
 		g_TimerMan.Update();
 
 		// Simulation update, as many times as the fixed update step allows in the span since last frame draw.
@@ -568,7 +571,9 @@ void RunGameLoop() {
 		updateTotalTime = updateEndAndDrawStartTime - updateStartTime;
 		drawStartTime = updateEndAndDrawStartTime;
 
-		if (!System::IsInHeadlessMode()) {
+		static int updatesSinceDrawnWhileCatchingUp = 0;
+		if (!System::IsInHeadlessMode() && (!catchingUp || ++updatesSinceDrawnWhileCatchingUp >= 30)) {
+			updatesSinceDrawnWhileCatchingUp = 0;
 			g_FrameMan.Draw();
 			g_WindowMan.DrawPostProcessBuffer();
 			g_WindowMan.UploadFrame();
@@ -617,6 +622,7 @@ int main(int argc, char** argv) {
 	// Just use it anyway until some dumb edge case pops up and it becomes a problem.
 	System::Initialize(argv[0]);
 
+	LockstepSession::SetRelaunchCommand(argc, argv);
 	HandleEarlyMainArgs(argc, argv);
 
 	// This comes after the early arguments because the seed can be set by them, and before the managers because the Lua states get their seeds from it.

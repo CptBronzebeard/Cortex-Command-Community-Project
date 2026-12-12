@@ -48,6 +48,10 @@ namespace RTE {
 		/// @return Whether there is enough sim time to do a physics update.
 		bool TimeForSimUpdate() const { return m_SimAccumulator >= m_DeltaTime; }
 
+		/// Sets whether to run the simulation as fast as it can, as when headless, instead of keeping to real time. This is for catching up with a lockstep game.
+		/// @param fastForward Whether to run the simulation as fast as it can.
+		void SetFastForward(bool fastForward) { m_FastForward = fastForward; }
+
 		/// Tells whether the current simulation update will be drawn in a frame. Use this to check if it is necessary to draw purely graphical things during the sim update.
 		/// @return Whether this is the last sim update before a frame with its results will appear.
 		bool DrawnSimUpdate() const { return m_DrawnSimUpdate; }
@@ -164,6 +168,9 @@ namespace RTE {
 		float m_TimeScale; //!< The relationship between the real world actual time and the simulation time. A value of 2.0 means simulation runs twice as fast as normal, as perceived by a player.
 
 		bool m_SimPaused; //!< Simulation paused; no real time ticks will go to the sim accumulator.
+		bool m_FastForward = false; //!< Whether to run the simulation as fast as it can instead of keeping to real time.
+		bool m_RealTimeWasVirtual = false; //!< Whether the real time last went by sim updates rather than the clock, as it does when headless or fast forwarding.
+		long long m_RealTimeClockOffset = 0; //!< What's added to the clock to get the real time, which gets ahead of the clock while fast forwarding.
 
 	private:
 		/// Clears all the member variables of this TimerMan, effectively resetting the members of this abstraction level only.

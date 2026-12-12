@@ -5,8 +5,9 @@ A host and the machines joining it are run as separate processes connecting over
 Each records a trace of determinism checkpoints, and the traces all have to match: the game has to play out exactly the same on all of them.
 The games also check each other's state while they run, and quit with a failure if one stops matching the host's.
 
-It also checks that such a desync gets caught, by making one machine's simulation diverge on purpose (with CCCP_LOCKSTEP_DESYNC_AT),
-and that the host and the joined machine report it.
+It also checks that a desync gets fixed, by making one machine's simulation diverge on purpose (with CCCP_LOCKSTEP_DESYNC_AT):
+the host has to catch it, and the machine has to restart, rejoin, catch up and play the game out to the end,
+with its trace then matching the host's all the way through, as it has replayed the whole game.
 
 Run this from the game's working directory. For example:
     python Tools/lockstep_test.py --exe build/CortexCommand
@@ -26,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from determinism_test import DEFAULT_ACTIVITIES, write_test_settings  # noqa: E402
 
 
-def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None):
+def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False):
     """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path."""
     activity_type, activity, scene = scenario
     common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
@@ -38,6 +39,9 @@ def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=No
         role_args = ["-lockstep-host", str(port)] if player == 0 else ["-lockstep-join", f"127.0.0.1:{port}"]
         args = [options.exe, *common_args, *role_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
         environment = {**os.environ, "CCCP_SETTINGSPATH": str(settings)}
+        if real_time:
+            environment["CCCP_HEADLESS_REAL_TIME"] = "1"
+
         if player == desync_player:
             environment["CCCP_LOCKSTEP_DESYNC_AT"] = str(desync_at)
         processes.append((subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace))
@@ -76,18 +80,32 @@ def test_matching(options, scenario, work_dir, port):
     return True
 
 
-def test_desync_caught(options, scenario, work_dir, port):
-    """Makes the last player's machine desync on purpose, and checks that the games catch it."""
+def test_desync_recovered(options, scenario, work_dir, port):
+    """Makes the last player's machine desync on purpose, and checks that it gets back in sync and the game plays out the same everywhere."""
     desync_at = min(options.updates // 2, 500)
-    name = f"{scenario[1]} on {scenario[2]}, desync of player {options.players} at sim update {desync_at}"
+    desynced_player = options.players - 1
+    name = f"{scenario[1]} on {scenario[2]}, desync of player {desynced_player + 1} at sim update {desync_at}"
     print(f"{name}: playing...", flush=True)
-    results = run_game(options, scenario, work_dir, port, desync_player=options.players - 1, desync_at=desync_at)
-    expected = f"stopped matching the host's at sim update {desync_at}"
+    # The game runs in real time here, as it would when played, so the restarted machine can catch up with the others while they play on.
+    results = run_game(options, scenario, work_dir, port, desync_player=desynced_player, desync_at=desync_at, real_time=True)
     for player, (returncode, stderr, _) in enumerate(results):
-        if returncode == 0 or expected not in stderr:
-            print(f"{name}: FAILED, player {player + 1}'s game didn't report the desync (exit code {returncode}).\n{stderr}", flush=True)
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
             return False
-    print(f"{name}: passed, every machine caught it.", flush=True)
+    host_stderr = results[0][1]
+    desynced_stderr = results[desynced_player][1]
+    if f"desynced at sim update {desync_at}" not in host_stderr:
+        print(f"{name}: FAILED, the host didn't catch the desync.\n{host_stderr}", flush=True)
+        return False
+    if "restarting to catch up" not in desynced_stderr or "caught up at sim update" not in desynced_stderr:
+        print(f"{name}: FAILED, player {desynced_player + 1}'s game didn't restart and catch up.\n{desynced_stderr}", flush=True)
+        return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's after catching up.", flush=True)
+            return False
+    print(f"{name}: passed, it caught up and played the game out the same as everyone.", flush=True)
     return True
 
 
@@ -109,7 +127,7 @@ def main():
         work_dir = options.work_dir or Path(temp_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:
-            for test in (test_matching, test_desync_caught):
+            for test in (test_matching, test_desync_recovered):
                 total += 1
                 passed += test(options, scenario, work_dir, options.port)
 
