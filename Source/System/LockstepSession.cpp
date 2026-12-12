@@ -55,6 +55,7 @@ namespace {
 	constexpr uint32_t c_ProtocolVersion = 1; //!< Changes whenever the messages change.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
+	constexpr int64_t c_MaxSimUpdatesAhead = 600; //!< How far past the sim update being run anything sent in is taken. Nothing a well-behaved machine sends gets near it, and it keeps a misbehaving one from filling up memory.
 
 	RakNet::RakPeerInterface* s_Peer = nullptr; //!< This machine's RakNet peer.
 	RakNet::RakNetGUID s_HostGUID; //!< The host, for a joining machine.
@@ -351,11 +352,24 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 	RakNet::RakNetGUID senderGUID;
 	senderGUID.g = sender;
 
+	// Each message only ever goes one way, from the joining machines to the host or from the host to them, so anything else is from a misbehaving machine and gets ignored.
+	switch (data[0]) {
+		case LockstepHello:
+		case LockstepInput:
+		case LockstepStateHash:
+			if (s_Role != Role::Host) {
+				return;
+			}
+			break;
+		default:
+			if (s_Role != Role::Client || sender != s_HostGUID.g) {
+				return;
+			}
+			break;
+	}
+
 	switch (data[0]) {
 		case LockstepHello: {
-			if (s_Role != Role::Host) {
-				break;
-			}
 			uint32_t protocolVersion = reader.Read<uint32_t>();
 			std::string buildID = reader.ReadString();
 			std::string scenario = reader.ReadString();
@@ -368,6 +382,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				rejection = "It was started with different arguments.\nIt has:\n" + scenario + "The host has:\n" + s_Scenario;
 			} else if (s_Started) {
 				rejection = "The game has already started.";
+			} else if (playerOfSender() != Players::NoPlayer) {
+				rejection = "It has already joined.";
 			}
 			int freePlayer = Players::NoPlayer;
 			for (int player = Players::PlayerOne; player < s_PlayerCount && freePlayer == Players::NoPlayer; ++player) {
@@ -407,7 +423,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			break;
 		case LockstepStart: {
 			int32_t inputDelay = reader.Read<int32_t>();
-			if (!reader.IsValid() || inputDelay < 1) {
+			if (!reader.IsValid() || inputDelay < 1 || inputDelay > c_MaxSimUpdatesAhead) {
 				Fail("The host sent a broken start.");
 				break;
 			}
@@ -421,7 +437,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			int64_t simUpdate = reader.Read<int64_t>();
 			PlayerInputFrame frame = reader.ReadFrame();
 			int player = playerOfSender();
-			if (s_Role == Role::Host && reader.IsValid() && player != Players::NoPlayer && simUpdate > GetGameSimUpdate()) {
+			// Input only ever comes for the sim updates up to the input delay away from the one the machine is running, which can't be ahead of the host.
+			if (reader.IsValid() && player != Players::NoPlayer && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + s_InputDelay + c_MaxSimUpdatesAhead) {
 				s_Input[simUpdate].Frames[player] = frame;
 			}
 			break;
@@ -432,7 +449,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
 				input.Frames[player] = reader.ReadFrame();
 			}
-			if (s_Role == Role::Client && reader.IsValid() && simUpdate > GetGameSimUpdate()) {
+			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + c_MaxSimUpdatesAhead) {
 				s_Input[simUpdate] = input;
 			}
 			break;
@@ -441,7 +458,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			int64_t simUpdate = reader.Read<int64_t>();
 			uint64_t hash = reader.Read<uint64_t>();
 			int player = playerOfSender();
-			if (s_Role == Role::Host && reader.IsValid() && player != Players::NoPlayer) {
+			if (reader.IsValid() && player != Players::NoPlayer) {
 				CheckRemoteStateHash(simUpdate, player, hash);
 			}
 			break;
@@ -557,8 +574,8 @@ void LockstepSession::EndSimUpdate() {
 void LockstepSession::CheckRemoteStateHash(int64_t simUpdate, int player, uint64_t hash) {
 	auto localHash = s_LocalStateHashes.find(simUpdate);
 	if (localHash == s_LocalStateHashes.end()) {
-		// The host hasn't got to this sim update yet, so it gets checked when it does. Anything too old to check is just dropped.
-		if (simUpdate > GetGameSimUpdate()) {
+		// The host hasn't got to this sim update yet, so it gets checked when it does. Anything too old to check is just dropped, and so is anything too far ahead to be real, as the other machines can't get ahead of the host.
+		if (simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + c_MaxSimUpdatesAhead) {
 			s_RemoteStateHashes[simUpdate][player] = hash;
 		}
 		return;
