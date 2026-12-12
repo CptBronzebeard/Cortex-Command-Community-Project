@@ -158,6 +158,24 @@ namespace {
 		std::istringstream m_Stream;
 	};
 
+	/// Makes a secret token for a player's machine to rejoin with. Each one comes straight from the system's secure random source, not the simulation's random numbers, which every machine knows, nor a generator that one token would give the others away by.
+	/// @return The token, which is never 0, as 0 means having none.
+	uint64_t MakeRejoinToken() {
+		std::random_device secureRandom;
+		uint64_t token = 0;
+		while (token == 0) {
+			token = (static_cast<uint64_t>(secureRandom()) << 32) | static_cast<uint64_t>(secureRandom());
+		}
+		return token;
+	}
+
+	/// Compares two rejoin tokens in the same time however much of them matches, so how long it takes doesn't give the right token away bit by bit.
+	/// @return Whether the tokens are the same.
+	bool TokensMatch(uint64_t lhs, uint64_t rhs) {
+		volatile uint64_t difference = lhs ^ rhs;
+		return difference == 0;
+	}
+
 	int64_t GetRealTimeMS() {
 		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 	}
@@ -445,7 +463,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				if (player == s_LocalPlayer) {
 					continue;
 				}
-				if (s_Started ? (s_PlayerStates[player] == PlayerState::Away && rejoinToken != 0 && rejoinToken == s_PlayerRejoinTokens[player]) : s_PlayerStates[player] == PlayerState::NotJoined) {
+				if (s_Started ? (s_PlayerStates[player] == PlayerState::Away && rejoinToken != 0 && TokensMatch(rejoinToken, s_PlayerRejoinTokens[player])) : s_PlayerStates[player] == PlayerState::NotJoined) {
 					freePlayer = player;
 				}
 			}
@@ -460,11 +478,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			}
 			s_PlayerGUIDs[freePlayer] = senderGUID;
 			if (!s_Started) {
-				// Not from the simulation's random numbers, which every machine knows, as nobody else should be able to guess it.
-				static std::mt19937_64 tokenGenerator(std::random_device{}());
-				do {
-					s_PlayerRejoinTokens[freePlayer] = tokenGenerator();
-				} while (s_PlayerRejoinTokens[freePlayer] == 0);
+				s_PlayerRejoinTokens[freePlayer] = MakeRejoinToken();
 			}
 			Send(MessageWriter(LockstepWelcome).Write(static_cast<int32_t>(freePlayer)).Write(static_cast<int32_t>(s_PlayerCount)).Write(s_PlayerRejoinTokens[freePlayer]), senderGUID);
 			if (s_Started) {
