@@ -127,6 +127,10 @@ namespace RTE {
 			m_ActivityNameToLaunch = activityName;
 			m_SceneNameToLaunch = sceneName;
 		}
+
+		/// Sets how many human players the Activity set to launch directly into has. They all go on the first team.
+		/// @param humanPlayers How many human players to launch with.
+		void SetHumanPlayersToLaunchWith(int humanPlayers) { m_HumanPlayersToLaunchWith = std::clamp(humanPlayers, 1, static_cast<int>(Players::MaxPlayerCount)); }
 #pragma endregion
 
 #pragma region Saving and Loading
@@ -239,6 +243,7 @@ namespace RTE {
 		std::string m_ActivityTypeToLaunch; //!< The type name of the Activity to launch directly into, if any.
 		std::string m_ActivityNameToLaunch; //!< The preset name of the Activity to launch directly into, if any.
 		std::string m_SceneNameToLaunch; //!< The preset name of the Scene to launch the above Activity in.
+		int m_HumanPlayersToLaunchWith = 1; //!< How many human players the Activity set to launch into has, all on the first team.
 
 		/// Clears all the member variables of this ActivityMan, effectively resetting the members of this abstraction level only.
 		void Clear();

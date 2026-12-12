@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Checks that a lockstep multiplayer game plays out the same on every machine, by running one on this machine.
+
+A host and the machines joining it are run as separate processes connecting over localhost, each playing random input for its own player.
+Each records a trace of determinism checkpoints, and the traces all have to match: the game has to play out exactly the same on all of them.
+The games also check each other's state while they run, and quit with a failure if one stops matching the host's.
+
+It also checks that such a desync gets caught, by making one machine's simulation diverge on purpose (with CCCP_LOCKSTEP_DESYNC_AT),
+and that the host and the joined machine report it.
+
+Run this from the game's working directory. For example:
+    python Tools/lockstep_test.py --exe build/CortexCommand
+    python Tools/lockstep_test.py --exe build/CortexCommand --players 3 --updates 5000 --activity GAScripted "Decision Day" "Decision Day"
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # Don't leave a __pycache__ in the repository from importing the other test script.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from determinism_test import DEFAULT_ACTIVITIES, write_test_settings  # noqa: E402
+
+
+def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None):
+    """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path."""
+    activity_type, activity, scene = scenario
+    common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
+    processes = []
+    for player in range(options.players):
+        settings = work_dir / f"player{player + 1}.Settings.ini"
+        write_test_settings(settings)
+        trace = work_dir / f"player{player + 1}.trace"
+        role_args = ["-lockstep-host", str(port)] if player == 0 else ["-lockstep-join", f"127.0.0.1:{port}"]
+        args = [options.exe, *common_args, *role_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
+        environment = {**os.environ, "CCCP_SETTINGSPATH": str(settings)}
+        if player == desync_player:
+            environment["CCCP_LOCKSTEP_DESYNC_AT"] = str(desync_at)
+        processes.append((subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace))
+        if player == 0:
+            # Give the host a moment to start listening before anyone tries to join.
+            time.sleep(1)
+
+    results = []
+    for process, trace in processes:
+        try:
+            _, stderr = process.communicate(timeout=options.timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            _, stderr = process.communicate()
+            stderr += f"\nIt was still going after {options.timeout} seconds."
+        lines = [line for line in stderr.splitlines() if not line.startswith("GLAD")]
+        results.append((process.returncode, "\n".join(lines), trace))
+    return results
+
+
+def test_matching(options, scenario, work_dir, port):
+    """Runs a game and checks that every machine played it out the same."""
+    name = f"{scenario[1]} on {scenario[2]}, {options.players} players"
+    print(f"{name}: playing...", flush=True)
+    results = run_game(options, scenario, work_dir, port)
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
+            return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's, but the games didn't notice.", flush=True)
+            return False
+    print(f"{name}: passed, all {options.players} machines played it out the same.", flush=True)
+    return True
+
+
+def test_desync_caught(options, scenario, work_dir, port):
+    """Makes the last player's machine desync on purpose, and checks that the games catch it."""
+    desync_at = min(options.updates // 2, 500)
+    name = f"{scenario[1]} on {scenario[2]}, desync of player {options.players} at sim update {desync_at}"
+    print(f"{name}: playing...", flush=True)
+    results = run_game(options, scenario, work_dir, port, desync_player=options.players - 1, desync_at=desync_at)
+    expected = f"stopped matching the host's at sim update {desync_at}"
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode == 0 or expected not in stderr:
+            print(f"{name}: FAILED, player {player + 1}'s game didn't report the desync (exit code {returncode}).\n{stderr}", flush=True)
+            return False
+    print(f"{name}: passed, every machine caught it.", flush=True)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--exe", default="Cortex Command.exe", help="the game executable to test (default: %(default)s)")
+    parser.add_argument("--players", type=int, default=2, help="how many players, each on a machine of its own (default: %(default)s)")
+    parser.add_argument("--updates", type=int, default=3000, help="how many sim updates to run each game for (default: %(default)s)")
+    parser.add_argument("--activity", action="append", default=[], nargs=3, metavar=("TYPE", "ACTIVITY", "SCENE"), help="an Activity and Scene to run, can be given several times")
+    parser.add_argument("--port", type=int, default=27460, help="the port the host listens on (default: %(default)s)")
+    parser.add_argument("--work-dir", type=Path, help="where to keep the traces, instead of a temporary directory")
+    parser.add_argument("--timeout", type=int, default=1800, help="how many seconds a single game can take before it is given up on (default: %(default)s)")
+    options = parser.parse_args()
+
+    scenarios = [tuple(activity) for activity in options.activity] or DEFAULT_ACTIVITIES
+    passed = 0
+    total = 0
+    with tempfile.TemporaryDirectory() as temp_dir:
+        work_dir = options.work_dir or Path(temp_dir)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        for scenario in scenarios:
+            for test in (test_matching, test_desync_caught):
+                total += 1
+                passed += test(options, scenario, work_dir, options.port)
+
+    print(f"\n{passed} of {total} lockstep tests passed.")
+    sys.exit(0 if passed == total else 1)
+
+
+if __name__ == "__main__":
+    main()

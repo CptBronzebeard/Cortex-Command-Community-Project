@@ -470,6 +470,10 @@ bool ActivityMan::SetStartActivitySetToLaunchInto() {
 	}
 
 	Activity* activityToStart = dynamic_cast<Activity*>(activityPreset->Clone());
+	// Activities come set up with just player one, so any more human players play alongside them, as in a co-op game.
+	for (int player = Players::PlayerTwo; player < m_HumanPlayersToLaunchWith; ++player) {
+		activityToStart->AddPlayer(player, true, Activity::Teams::TeamOne, 0);
+	}
 	if (GameActivity* gameActivityToStart = dynamic_cast<GameActivity*>(activityToStart)) {
 		gameActivityToStart->SetStartingGold(gameActivityToStart->GetDefaultGoldMediumDifficulty());
 		// Activities come set up with just player one, so give them the CPU to play against, unless the Activity decides that by itself.

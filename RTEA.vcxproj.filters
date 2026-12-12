@@ -94,6 +94,12 @@
     <ClInclude Include="Source\System\InputReplay.h">
       <Filter>System</Filter>
     </ClInclude>
+    <ClInclude Include="Source\System\LockstepSession.h">
+      <Filter>System</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\System\SimDeterminism.h">
+      <Filter>System</Filter>
+    </ClInclude>
     <ClInclude Include="Source\System\PlayerInputFrame.h">
       <Filter>System</Filter>
     </ClInclude>
@@ -695,6 +701,9 @@
       <Filter>System</Filter>
     </ClCompile>
     <ClCompile Include="Source\System\InputReplay.cpp">
+      <Filter>System</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\System\LockstepSession.cpp">
       <Filter>System</Filter>
     </ClCompile>
     <ClCompile Include="Source\System\PlayerInputFrame.cpp">

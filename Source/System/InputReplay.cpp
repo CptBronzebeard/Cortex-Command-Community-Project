@@ -57,6 +57,7 @@ std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
 	    {"-save", 1},
 	    {"-editor", 1},
 	    {"-module", 1},
+	    {"-lockstep-players", 1},
 	};
 
 	std::string scenario;

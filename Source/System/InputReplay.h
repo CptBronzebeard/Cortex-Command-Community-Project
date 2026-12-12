@@ -28,6 +28,7 @@ namespace RTE {
 		static void StartPlaying(const std::string& replayFilePath, const std::string& scenario);
 
 		/// Makes a recording generate random input for the human players instead of reading the real input devices. This is for testing that input plays back the same, without anyone having to play.
+		/// This also seeds GenerateFuzzInput() for use without recording.
 		/// @param seed The seed of the random input.
 		static void SetFuzzInputSeed(uint32_t seed);
 
@@ -54,6 +55,16 @@ namespace RTE {
 		/// @return The arguments, one per line.
 		static std::string GetScenarioArguments(int argCount, char** argValue);
 
+		/// Gets the input of a player from their real input devices, the way it's recorded.
+		/// @param player Which player's input devices to read.
+		/// @return The input frame.
+		static PlayerInputFrame SampleRealInput(int player);
+
+		/// Generates random input for a player, carrying on from the input generated for them before. See SetFuzzInputSeed().
+		/// @param player Which player to generate input for. Only human players get any input.
+		/// @return The input frame.
+		static PlayerInputFrame GenerateFuzzInput(int player);
+
 	private:
 		enum class Mode {
 			Inactive,
@@ -78,16 +89,6 @@ namespace RTE {
 		/// @param replayFilePath The path of the replay file.
 		/// @param openMode Whether to open the file for reading or writing.
 		static void OpenReplayFile(const std::string& replayFilePath, std::ios::openmode openMode);
-
-		/// Gets the input of a player from their real input devices, for recording.
-		/// @param player Which player to get the input of.
-		/// @return The input frame.
-		static PlayerInputFrame SampleRealInput(int player);
-
-		/// Generates random input for a player, for recording.
-		/// @param player Which player to generate input for. Only human players get any input.
-		/// @return The input frame.
-		static PlayerInputFrame GenerateFuzzInput(int player);
 
 		/// Reports that the replay doesn't fit this run, stops using it, and makes the program quit with a failure code.
 		/// @param message What went wrong.

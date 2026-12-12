@@ -21,6 +21,7 @@ sources += files(
 'System.cpp',
 'DeterminismChecker.cpp',
 'InputReplay.cpp',
+'LockstepSession.cpp',
 'PlayerInputFrame.cpp',
 'InputMapping.cpp',
 'PathFinder.cpp',

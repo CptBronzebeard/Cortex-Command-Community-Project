@@ -54,6 +54,7 @@
 #include "System.h"
 #include "DeterminismChecker.h"
 #include "InputReplay.h"
+#include "LockstepSession.h"
 
 #include "RenderTarget.h"
 #include "tracy/Tracy.hpp"
@@ -175,6 +176,11 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 	std::string replayToRecord;
 	std::string replayToPlay;
 	std::optional<uint32_t> fuzzInputSeed;
+	std::optional<unsigned short> lockstepHostPort;
+	std::string lockstepHostAddress;
+	int lockstepPlayers = 2;
+	int lockstepInputDelay = LockstepSession::c_AutomaticInputDelay;
+	std::optional<uint32_t> lockstepFuzzInputSeed;
 
 	// Skip the first argument because it's always the executable path/name
 	for (int i = 1; i < argCount; ++i) {
@@ -195,7 +201,36 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 			replayToPlay = argValue[++i];
 		} else if (!lastArg && currentArg == "-replay-fuzz-input") {
 			fuzzInputSeed = static_cast<uint32_t>(std::atoll(argValue[++i]));
+		} else if (!lastArg && currentArg == "-lockstep-host") {
+			lockstepHostPort = static_cast<unsigned short>(std::atoi(argValue[++i]));
+		} else if (!lastArg && currentArg == "-lockstep-join") {
+			lockstepHostAddress = argValue[++i];
+		} else if (!lastArg && currentArg == "-lockstep-players") {
+			lockstepPlayers = std::atoi(argValue[++i]);
+		} else if (!lastArg && currentArg == "-lockstep-delay") {
+			lockstepInputDelay = std::atoi(argValue[++i]);
+		} else if (!lastArg && currentArg == "-lockstep-fuzz-input") {
+			lockstepFuzzInputSeed = static_cast<uint32_t>(std::atoll(argValue[++i]));
 		}
+	}
+
+	if ((lockstepHostPort || !lockstepHostAddress.empty()) && (!replayToRecord.empty() || !replayToPlay.empty())) {
+		RTEError::ShowMessageBox("Can't record or play back a replay in a lockstep game, yet!");
+		std::exit(EXIT_FAILURE);
+	}
+	if (lockstepHostPort) {
+		LockstepSession::StartHosting(*lockstepHostPort, lockstepPlayers, lockstepInputDelay, InputReplay::GetScenarioArguments(argCount, argValue));
+	} else if (!lockstepHostAddress.empty()) {
+		// The address can come with a port, as in "192.168.1.5:27450".
+		unsigned short port = LockstepSession::c_DefaultPort;
+		if (size_t colon = lockstepHostAddress.rfind(':'); colon != std::string::npos) {
+			port = static_cast<unsigned short>(std::atoi(lockstepHostAddress.c_str() + colon + 1));
+			lockstepHostAddress.resize(colon);
+		}
+		LockstepSession::StartJoining(lockstepHostAddress, port, lockstepPlayers, InputReplay::GetScenarioArguments(argCount, argValue));
+	}
+	if (LockstepSession::IsActive() && lockstepFuzzInputSeed) {
+		LockstepSession::SetFuzzInputSeed(*lockstepFuzzInputSeed);
 	}
 
 	if (!replayToRecord.empty() && !replayToPlay.empty()) {
@@ -269,6 +304,9 @@ void HandleMainArgs(int argCount, char** argValue) {
 	}
 	if (launchModeSet) {
 		g_SettingsMan.SetSkipIntro(true);
+	}
+	if (LockstepSession::IsActive()) {
+		g_ActivityMan.SetHumanPlayersToLaunchWith(LockstepSession::GetPlayerCount());
 	}
 }
 
@@ -430,6 +468,8 @@ void RunGameLoop() {
 		bool serverUpdated = false;
 		updateStartTime = g_TimerMan.GetAbsoluteTime();
 
+		LockstepSession::Update();
+
 		PollSDLEvents();
 		g_WindowMan.Update();
 		// Nothing gets drawn to the backbuffer when headless, so there's nothing to clear from it either.
@@ -442,6 +482,11 @@ void RunGameLoop() {
 		// Simulation update, as many times as the fixed update step allows in the span since last frame draw.
 		while (g_TimerMan.TimeForSimUpdate()) {
 			ZoneScopedN("Simulation Update");
+
+			// In a lockstep game, the simulation can only go on once everyone's input for the next sim update is here.
+			if (!LockstepSession::ReadyForNextSimUpdate()) {
+				break;
+			}
 
 			serverUpdated = false;
 
@@ -456,6 +501,7 @@ void RunGameLoop() {
 			g_UInputMan.Update();
 			// After the input devices are updated, and before anything in the sim reads them.
 			InputReplay::BeginSimUpdate();
+			LockstepSession::BeginSimUpdate();
 
 			g_FrameMan.Update();
 
@@ -484,6 +530,7 @@ void RunGameLoop() {
 
 			g_PerformanceMan.StopPerformanceMeasurement(PerformanceMan::SimTotal);
 			InputReplay::EndSimUpdate();
+			LockstepSession::EndSimUpdate();
 			g_UInputMan.EndFrame();
 
 			if (s_SimUpdatesToQuitAfter >= 0 && g_TimerMan.GetSimUpdateCount() >= s_SimUpdatesToQuitAfter) {
@@ -608,6 +655,7 @@ int main(int argc, char** argv) {
 	g_ThreadMan.GetBackgroundThreadPool().wait_for_tasks();
 
 	InputReplay::Stop();
+	LockstepSession::Stop();
 	DeterminismChecker::Stop();
 
 	DestroyManagers();
@@ -615,7 +663,7 @@ int main(int argc, char** argv) {
 	allegro_exit();
 	SDL_Quit();
 
-	return (DeterminismChecker::HasDiverged() || InputReplay::HasFailed()) ? EXIT_FAILURE : EXIT_SUCCESS;
+	return (DeterminismChecker::HasDiverged() || InputReplay::HasFailed() || LockstepSession::HasFailed()) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 #ifdef _WIN32

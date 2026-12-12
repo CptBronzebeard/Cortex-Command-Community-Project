@@ -92,6 +92,11 @@ namespace RTE {
 		/// @param label A description of the point in the simulation update this is done at.
 		static void CheckpointSimState(std::string_view label);
 
+		/// Hashes the state of the simulation as a whole, the same state the checkpoints are made of, for comparing with other machines running the same simulation.
+		/// @param includeSceneLayers Whether to include the layers of the Scene, which are big and slow to hash.
+		/// @return The hash.
+		static uint64_t ComputeSimStateHash(bool includeSceneLayers);
+
 	private:
 		enum class Mode {
 			Inactive,

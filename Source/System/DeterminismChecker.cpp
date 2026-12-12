@@ -129,6 +129,37 @@ void DeterminismChecker::CheckpointSimState(std::string_view label, bool checkSc
 	}
 }
 
+uint64_t DeterminismChecker::ComputeSimStateHash(bool includeSceneLayers) {
+	StateHasher hasher;
+	hasher.Add(g_RandomGenerator.PeekNext());
+	hasher.Add(g_LuaMan.GetMasterScriptState().GetRandomGenerator().PeekNext());
+	for (const LuaStateWrapper& luaState: g_LuaMan.GetThreadedScriptStates()) {
+		hasher.Add(luaState.GetRandomGenerator().PeekNext());
+	}
+	g_MovableMan.HashState(hasher);
+	if (const Activity* activity = g_ActivityMan.GetActivity()) {
+		hasher.Add(activity->GetActivityState());
+		for (int team = Activity::Teams::TeamOne; team < Activity::Teams::MaxTeamCount; ++team) {
+			hasher.Add(activity->GetTeamFunds(team));
+		}
+	}
+	if (Scene* scene = includeSceneLayers ? g_SceneMan.GetScene() : nullptr) {
+		auto addBitmap = [&hasher](BITMAP* bitmap) {
+			size_t bytesPerLine = static_cast<size_t>(bitmap->w) * (bitmap_color_depth(bitmap) / 8);
+			for (int y = 0; y < bitmap->h; ++y) {
+				hasher.AddBytes(bitmap->line[y], bytesPerLine);
+			}
+		};
+		addBitmap(scene->GetTerrain()->GetMaterialBitmap());
+		for (int team = Activity::Teams::TeamOne; team < Activity::Teams::MaxTeamCount; ++team) {
+			if (const SceneLayer* unseenLayer = scene->GetUnseenLayer(team)) {
+				addBitmap(unseenLayer->GetBitmap());
+			}
+		}
+	}
+	return hasher.GetHash();
+}
+
 void DeterminismChecker::CheckpointSceneLayers(std::string_view label) {
 	Scene* scene = g_SceneMan.GetScene();
 	if (!scene) {
