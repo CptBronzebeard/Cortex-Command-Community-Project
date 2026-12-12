@@ -1228,8 +1228,8 @@ void UInputMan::HandleSpecialInput() {
 			g_ActivityMan.PauseActivity(true, FlagShiftState());
 			return;
 		}
-		// Ctrl+R or Back button for controllers to reset activity.
-		if (!g_MetaMan.GameInProgress() && !g_ActivityMan.ActivitySetToRestart()) {
+		// Ctrl+R or Back button for controllers to reset activity. Not in a lockstep game, where it'd only restart this machine's game.
+		if (!g_MetaMan.GameInProgress() && !g_ActivityMan.ActivitySetToRestart() && !LockstepSession::IsActive()) {
 			g_ActivityMan.SetRestartActivity((FlagRAltState() && KeyPressed(SDLK_R)) || AnyBackPress());
 		}
 		if (g_ActivityMan.ActivitySetToRestart()) {

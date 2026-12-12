@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from determinism_test import DEFAULT_ACTIVITIES, write_test_settings  # noqa: E402
 
 
-def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False):
+def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False, pause_player=None, pause_at=None):
     """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path."""
     activity_type, activity, scene = scenario
     common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
@@ -44,6 +44,8 @@ def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=No
 
         if player == desync_player:
             environment["CCCP_LOCKSTEP_DESYNC_AT"] = str(desync_at)
+        if player == pause_player:
+            environment["CCCP_LOCKSTEP_PAUSE_AT"] = pause_at
         processes.append((subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace))
         if player == 0:
             # Give the host a moment to start listening before anyone tries to join.
@@ -109,6 +111,32 @@ def test_desync_recovered(options, scenario, work_dir, port):
     return True
 
 
+def test_pause_recovered(options, scenario, work_dir, port):
+    """Pauses the last player's machine for a while, and checks that the others play on, and it catches up afterwards and plays the game out the same."""
+    pause_at = min(options.updates // 3, 400)
+    paused_player = options.players - 1
+    name = f"{scenario[1]} on {scenario[2]}, player {paused_player + 1} pausing at sim update {pause_at}"
+    print(f"{name}: playing...", flush=True)
+    results = run_game(options, scenario, work_dir, port, real_time=True, pause_player=paused_player, pause_at=f"{pause_at}:5")
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
+            return False
+    if f"player {paused_player + 1} paused" not in results[0][1] or f"player {paused_player + 1} caught up" not in results[0][1]:
+        print(f"{name}: FAILED, the host didn't play on and take the player back.\n{results[0][1]}", flush=True)
+        return False
+    if "unpaused, catching up" not in results[paused_player][1] or "caught up at sim update" not in results[paused_player][1]:
+        print(f"{name}: FAILED, player {paused_player + 1}'s game didn't catch up after unpausing.\n{results[paused_player][1]}", flush=True)
+        return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's.", flush=True)
+            return False
+    print(f"{name}: passed, the others played on, and it caught up and played the game out the same.", flush=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--exe", default="Cortex Command.exe", help="the game executable to test (default: %(default)s)")
@@ -127,7 +155,7 @@ def main():
         work_dir = options.work_dir or Path(temp_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:
-            for test in (test_matching, test_desync_recovered):
+            for test in (test_matching, test_desync_recovered, test_pause_recovered):
                 total += 1
                 passed += test(options, scenario, work_dir, options.port)
 

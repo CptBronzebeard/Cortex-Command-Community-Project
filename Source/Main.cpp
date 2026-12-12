@@ -367,6 +367,8 @@ void RunMenuLoop() {
 	while (!System::IsSetToQuit()) {
 		g_WindowMan.ClearBackbuffer();
 		PollSDLEvents();
+		// A lockstep game goes on while this machine's player is in the menus, so its input keeps coming in.
+		LockstepSession::Update();
 
 		g_WindowMan.Update();
 
@@ -549,6 +551,7 @@ void RunGameLoop() {
 				g_TimerMan.PauseSim(true);
 
 				if (!g_ActivityMan.ActivitySetToRestart()) {
+					LockstepSession::OnLocalPause();
 					g_MenuMan.HandleTransitionIntoMenuLoop();
 					RunMenuLoop();
 				}
@@ -562,6 +565,7 @@ void RunGameLoop() {
 			}
 			if (g_ActivityMan.ActivitySetToResume()) {
 				g_ActivityMan.ResumeActivity();
+				LockstepSession::OnLocalResume();
 				g_PerformanceMan.ResetSimUpdateTimer();
 				updateStartTime = g_TimerMan.GetAbsoluteTime();
 			}

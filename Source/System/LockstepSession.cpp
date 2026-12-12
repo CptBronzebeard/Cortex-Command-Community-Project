@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <deque>
 #include <iostream>
@@ -37,6 +38,7 @@ LockstepSession::Role LockstepSession::s_Role = Role::None;
 bool LockstepSession::s_Failed = false;
 bool LockstepSession::s_Started = false;
 bool LockstepSession::s_CatchingUp = false;
+bool LockstepSession::s_LocallyPaused = false;
 int LockstepSession::s_PlayerCount = 1;
 int LockstepSession::s_LocalPlayer = Players::NoPlayer;
 int LockstepSession::s_InputDelay = LockstepSession::c_AutomaticInputDelay;
@@ -71,11 +73,12 @@ namespace {
 		LockstepResync, //!< The host tells a machine that desynced to restart and catch up: the sim update it desynced at.
 		LockstepRejoin, //!< The host lets a machine rejoin a game that's going: the input delay, how many sim updates of input it'll send to catch up with.
 		LockstepInputHistory, //!< The host sends a rejoining machine input to catch up with: the first sim update, how many there are, an input frame for each player of each.
-		LockstepCaughtUp //!< A rejoined machine has caught up with the host: the last sim update it ran.
+		LockstepCaughtUp, //!< A rejoined or unpaused machine has caught up with the host: the last sim update it ran.
+		LockstepPause //!< A joining machine's player paused, so its simulation is stopping for a while.
 	};
-	static_assert(ID_USER_PACKET_ENUM + 100 + 10 <= 255, "Lockstep message IDs don't fit in a byte!");
+	static_assert(ID_USER_PACKET_ENUM + 100 + 11 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 4; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 5; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
@@ -388,7 +391,7 @@ void LockstepSession::Update() {
 				}
 				break;
 			default:
-				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepCaughtUp) {
+				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepPause) {
 					HandleMessage(packet->data, packet->length, packet->guid.g);
 				}
 				break;
@@ -425,6 +428,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepInput:
 		case LockstepStateHash:
 		case LockstepCaughtUp:
+		case LockstepPause:
 			if (s_Role != Role::Host) {
 				return;
 			}
@@ -573,7 +577,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				input.Frames[player] = reader.ReadFrame();
 			}
 			// While catching up, input for the sim updates past the ones to catch up with already comes in, so those are taken too.
-			int64_t latestTaken = (s_CatchingUp ? std::max(GetGameSimUpdate(), s_RejoinHistorySimUpdates) : GetGameSimUpdate()) + c_MaxSimUpdatesAhead;
+			// A paused machine takes the input for however long it stays paused, up to a day's worth, as it catches up with all of it afterwards.
+			int64_t latestTaken = s_LocallyPaused ? GetGameSimUpdate() + c_MaxHistorySimUpdates : (s_CatchingUp ? std::max(GetGameSimUpdate(), s_RejoinHistorySimUpdates) : GetGameSimUpdate()) + c_MaxSimUpdatesAhead;
 			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= latestTaken) {
 				s_Input[simUpdate] = input;
 			}
@@ -595,13 +600,23 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepCaughtUp: {
 			int64_t simUpdate = reader.Read<int64_t>();
 			int player = playerOfSender();
-			if (reader.IsValid() && player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::CatchingUp && simUpdate <= GetGameSimUpdate()) {
+			if (reader.IsValid() && player != Players::NoPlayer && (s_PlayerStates[player] == PlayerState::CatchingUp || s_PlayerStates[player] == PlayerState::Paused) && simUpdate <= GetGameSimUpdate()) {
 				// The machine sends its input from the sim update the input delay after the next one it runs. If the host is already past that, it goes from the next one the host runs, and the machine's input for the ones in between goes unused.
 				s_PlayerStates[player] = PlayerState::Live;
 				s_PlayerLiveFrom[player] = std::max(simUpdate + 1 + s_InputDelay, GetGameSimUpdate() + 1);
 				s_PlayerProgress[player] = std::max(s_PlayerProgress[player], simUpdate);
 				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " caught up and is back in the game.");
 				std::cerr << "Lockstep: player " << player + 1 << " caught up at sim update " << simUpdate << ", and plays again from sim update " << s_PlayerLiveFrom[player] << "." << std::endl;
+			}
+			break;
+		}
+		case LockstepPause: {
+			int player = playerOfSender();
+			if (player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::Live) {
+				// The game goes on without them until they unpause and catch up.
+				s_PlayerStates[player] = PlayerState::Paused;
+				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " paused. The game goes on without them.");
+				std::cerr << "Lockstep: player " << player + 1 << " paused." << std::endl;
 			}
 			break;
 		}
@@ -745,6 +760,15 @@ void LockstepSession::EndSimUpdate() {
 		g_RandomGenerator.RandomNum<int>();
 	}
 
+	// For testing pausing in a headless run, which has no pause menu: the CCCP_LOCKSTEP_PAUSE_AT environment variable, as "<sim update>:<seconds>", pauses this machine's simulation at that sim update for that long, still keeping up with the network meanwhile.
+	static const std::pair<int64_t, int64_t> pauseAt = []() {
+		const char* setting = std::getenv("CCCP_LOCKSTEP_PAUSE_AT");
+		if (!setting || !std::strchr(setting, ':')) {
+			return std::make_pair<int64_t, int64_t>(-1, 0);
+		}
+		return std::make_pair<int64_t, int64_t>(std::atoll(setting), std::atoll(std::strchr(setting, ':') + 1));
+	}();
+
 	uint64_t hash = DeterminismChecker::ComputeSimStateHash(simUpdate % c_SceneLayerHashInterval == 0);
 	s_LocalStateHashes[simUpdate] = hash;
 	s_LocalStateHashes.erase(s_LocalStateHashes.begin(), s_LocalStateHashes.lower_bound(simUpdate - c_StateHashesKept));
@@ -753,6 +777,15 @@ void LockstepSession::EndSimUpdate() {
 		// A catching up machine only tells the host how far it's got now and then, as it runs through sim updates far faster than they'd be worth checking.
 		if (!s_CatchingUp || simUpdate % c_CatchingUpStateHashInterval == 0) {
 			Send(MessageWriter(LockstepStateHash).Write(simUpdate).Write(hash), s_HostGUID);
+		}
+		if (simUpdate == pauseAt.first) {
+			OnLocalPause();
+			int64_t resumeAt = GetRealTimeMS() + pauseAt.second * 1000;
+			while (GetRealTimeMS() < resumeAt && !s_Failed) {
+				Update();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			OnLocalResume();
 		}
 	} else if (auto remoteHashes = s_RemoteStateHashes.find(simUpdate); remoteHashes != s_RemoteStateHashes.end()) {
 		std::map<int, uint64_t> hashesToCheck = std::move(remoteHashes->second);
@@ -806,6 +839,30 @@ void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
 	}
 }
 
+void LockstepSession::OnLocalPause() {
+	if (!IsActive() || !s_Started || s_Failed || s_LocallyPaused) {
+		return;
+	}
+	s_LocallyPaused = true;
+	if (s_Role == Role::Client) {
+		Send(MessageWriter(LockstepPause), s_HostGUID);
+		std::cerr << "Lockstep: paused, the others play on." << std::endl;
+	}
+}
+
+void LockstepSession::OnLocalResume() {
+	if (!IsActive() || !s_Started || s_Failed || !s_LocallyPaused) {
+		return;
+	}
+	s_LocallyPaused = false;
+	if (s_Role == Role::Client) {
+		// Catch up with what the others played meanwhile, the same way as after rejoining. It's caught up once it runs out of input from the host.
+		s_CatchingUp = true;
+		s_RejoinHistorySimUpdates = s_Input.empty() ? GetGameSimUpdate() : s_Input.rbegin()->first;
+		std::cerr << "Lockstep: unpaused, catching up." << std::endl;
+	}
+}
+
 void LockstepSession::Relaunch() {
 	if (s_RelaunchCommand.empty()) {
 		Fail("This machine's game stopped matching the host's, and it can't restart to catch up again.");
@@ -826,8 +883,36 @@ void LockstepSession::Relaunch() {
 #endif
 	std::cerr << std::flush;
 
+	std::vector<std::string> relaunchArguments = s_RelaunchCommand;
+#ifdef _WIN32
+	// _execv joins the arguments together with spaces, without quoting them, so ones with spaces in them, like "Dummy Assault", get quoted here the way the C runtime splits them up again.
+	for (size_t i = 1; i < relaunchArguments.size(); ++i) {
+		const std::string& argument = relaunchArguments[i];
+		if (!argument.empty() && argument.find_first_of(" \t\"") == std::string::npos) {
+			continue;
+		}
+		std::string quoted = "\"";
+		size_t backslashes = 0;
+		for (char character: argument) {
+			if (character == '\\') {
+				++backslashes;
+			} else if (character == '"') {
+				// The backslashes before a quote are already in, and they have to come out doubled, plus one more to escape the quote.
+				quoted.append(backslashes + 1, '\\');
+				backslashes = 0;
+			} else {
+				backslashes = 0;
+			}
+			quoted += character;
+		}
+		// Backslashes right before the closing quote have to come out doubled too.
+		quoted.append(backslashes, '\\');
+		quoted += "\"";
+		relaunchArguments[i] = quoted;
+	}
+#endif
 	std::vector<char*> arguments;
-	for (std::string& argument: s_RelaunchCommand) {
+	for (std::string& argument: relaunchArguments) {
 		arguments.push_back(argument.data());
 	}
 	arguments.push_back(nullptr);
@@ -860,6 +945,8 @@ std::string LockstepSession::GetStatusText() {
 		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
 			if (s_PlayerStates[player] == PlayerState::Away) {
 				status += "Player " + std::to_string(player + 1) + " is away. ";
+			} else if (s_PlayerStates[player] == PlayerState::Paused) {
+				status += "Player " + std::to_string(player + 1) + " paused. ";
 			} else if (s_PlayerStates[player] == PlayerState::CatchingUp) {
 				status += "Player " + std::to_string(player + 1) + " is catching up (" + std::to_string(s_PlayerProgress[player]) + " of " + std::to_string(GetGameSimUpdate()) + "). ";
 			}

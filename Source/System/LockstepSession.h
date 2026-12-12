@@ -87,6 +87,13 @@ namespace RTE {
 		/// Leaves the game, letting the other machines know. The host first gives the others a little while to get through the input it sent them, so they can finish too.
 		static void Stop();
 
+		/// Lets the game know this machine's player paused, and its simulation is going to stop for a while. The others play on without them, and this machine catches up when it's unpaused.
+		/// The host's simulation decides how everyone's goes, so when the host pauses, everyone has to wait.
+		static void OnLocalPause();
+
+		/// Lets the game know this machine's player unpaused, so it catches up with what the others played meanwhile and plays again.
+		static void OnLocalResume();
+
 		/// Gets a short description of what's going on with the game that the player should know about, like what it's waiting on or other players catching up.
 		/// @return The description, or an empty string if there's nothing to tell.
 		static std::string GetStatusText();
@@ -107,6 +114,7 @@ namespace RTE {
 			NotJoined, //!< Nobody has joined as this player yet.
 			Live, //!< Playing, with their input coming in.
 			Away, //!< Gone, because they desynced or left, but they can rejoin. Their input is left empty meanwhile.
+			Paused, //!< Paused, so their machine's simulation isn't going. Their input is left empty until they unpause and catch up.
 			CatchingUp //!< Rejoined, and running through the game so far. Their input is left empty until they're caught up.
 		};
 
@@ -123,7 +131,8 @@ namespace RTE {
 		static Role s_Role; //!< Whether this machine hosts, has joined, or isn't in a game.
 		static bool s_Failed; //!< Whether the game failed.
 		static bool s_Started; //!< Whether the simulation has started: every player has joined, or this machine has rejoined a game that's going.
-		static bool s_CatchingUp; //!< Whether this machine is running through the game so far after rejoining.
+		static bool s_CatchingUp; //!< Whether this machine is running through the game so far after rejoining or unpausing.
+		static bool s_LocallyPaused; //!< Whether this machine's player has paused.
 		static int s_PlayerCount; //!< How many players the game is for.
 		static int s_LocalPlayer; //!< Which player this machine plays as.
 		static int s_InputDelay; //!< How many sim updates ahead of time input is sent.
