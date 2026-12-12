@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cctype>
 #include <iostream>
 #include <sstream>
 #include <string_view>
@@ -82,16 +83,39 @@ std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
 }
 
 std::optional<std::vector<std::string>> InputReplay::ParseScenarioArguments(const std::string& scenario) {
+	// Only what a lockstep game is started with, with how many values each takes.
+	static const std::unordered_map<std::string_view, int> joinableScenarioArguments = {
+	    {"-seed", 1},
+	    {"-activity", 3},
+	    {"-lockstep-players", 1},
+	};
+	auto isSafeValue = [](const std::string& value) {
+		if (value.empty() || value.size() > 128 || value.front() == '-') {
+			return false;
+		}
+		return std::all_of(value.begin(), value.end(), [](char character) {
+			return std::isalnum(static_cast<unsigned char>(character)) || std::string_view(" '.,()&!_-:").find(character) != std::string_view::npos;
+		});
+	};
+	auto isNumberInRange = [](const std::string& value, long long min, long long max) {
+		if (value.empty() || value.size() > 10 || !std::all_of(value.begin(), value.end(), [](char character) { return character >= '0' && character <= '9'; })) {
+			return false;
+		}
+		long long number = std::atoll(value.c_str());
+		return number >= min && number <= max;
+	};
+
 	std::vector<std::string> arguments;
 	std::istringstream lines(scenario);
 	std::string line;
 	while (std::getline(lines, line)) {
 		size_t nameEnd = line.find(' ');
 		std::string name = line.substr(0, nameEnd);
-		auto scenarioArgument = c_ScenarioArguments.find(name);
-		if (scenarioArgument == c_ScenarioArguments.end()) {
+		auto scenarioArgument = joinableScenarioArguments.find(name);
+		if (scenarioArgument == joinableScenarioArguments.end()) {
 			return std::nullopt;
 		}
+		size_t firstValue = arguments.size() + 1;
 		arguments.push_back(name);
 		// Each value is quoted, and can't have quotes or control characters in it.
 		size_t position = nameEnd;
@@ -104,13 +128,16 @@ std::optional<std::vector<std::string>> InputReplay::ParseScenarioArguments(cons
 				return std::nullopt;
 			}
 			std::string valueText = line.substr(position + 2, valueEnd - position - 2);
-			if (std::any_of(valueText.begin(), valueText.end(), [](char character) { return static_cast<unsigned char>(character) < 0x20 || character == 0x7F; })) {
+			if (!isSafeValue(valueText)) {
 				return std::nullopt;
 			}
 			arguments.push_back(valueText);
 			position = valueEnd + 1;
 		}
 		if (position != line.size()) {
+			return std::nullopt;
+		}
+		if ((name == "-seed" && !isNumberInRange(arguments[firstValue], 0, 4294967295LL)) || (name == "-lockstep-players" && !isNumberInRange(arguments[firstValue], 2, Players::MaxPlayerCount))) {
 			return std::nullopt;
 		}
 	}

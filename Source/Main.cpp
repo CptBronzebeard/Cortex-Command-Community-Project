@@ -19,6 +19,7 @@
 /// </summary>
 
 #include "allegro.h"
+#include <unordered_map>
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
 
@@ -173,6 +174,37 @@ void DestroyManagers() {
 /// </summary>
 /// <param name="argCount">Argument count.</param>
 /// <param name="argValue">Argument values.</param>
+/// <summary>
+/// Gets how many values follow an argument that takes some, so that going through the arguments skips them, and a value is never taken for an argument.
+/// Values can come from elsewhere, like the arguments a lockstep game's host says to start with.
+/// </summary>
+/// <param name="argument">The argument.</param>
+/// <returns>How many values follow it.</returns>
+int GetArgumentValueCount(const std::string& argument) {
+	static const std::unordered_map<std::string, int> valueCounts = {
+	    {"-activity", 3},
+	    {"-save", 1},
+	    {"-editor", 1},
+	    {"-module", 1},
+	    {"-seed", 1},
+	    {"-sim-updates", 1},
+	    {"-determinism-record", 1},
+	    {"-determinism-verify", 1},
+	    {"-replay-record", 1},
+	    {"-replay-play", 1},
+	    {"-replay-fuzz-input", 1},
+	    {"-lockstep-host", 1},
+	    {"-lockstep-join", 1},
+	    {"-lockstep-join-auto", 1},
+	    {"-lockstep-players", 1},
+	    {"-lockstep-delay", 1},
+	    {"-lockstep-fuzz-input", 1},
+	    {"-lockstep-error", 1},
+	};
+	auto valueCount = valueCounts.find(argument);
+	return valueCount != valueCounts.end() ? valueCount->second : 0;
+}
+
 void HandleEarlyMainArgs(int argCount, char** argValue) {
 	std::string replayToRecord;
 	std::string replayToPlay;
@@ -187,6 +219,12 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 	for (int i = 1; i < argCount; ++i) {
 		std::string currentArg = argValue[i];
 		bool lastArg = i + 1 == argCount;
+
+		// The values of the arguments handled later get skipped, so none of them is taken for one of these.
+		if (currentArg == "-activity" || currentArg == "-save" || currentArg == "-editor" || currentArg == "-module" || currentArg == "-sim-updates" || currentArg == "-lockstep-join-auto" || currentArg == "-lockstep-error") {
+			i += GetArgumentValueCount(currentArg);
+			continue;
+		}
 
 		if (currentArg == "-headless") {
 			System::EnableHeadlessMode();
@@ -312,9 +350,20 @@ void HandleMainArgs(int argCount, char** argValue) {
 		g_ActivityMan.SetHumanPlayersToLaunchWith(LockstepSession::GetPlayerCount());
 	}
 
+}
+
+/// <summary>
+/// Handles the lockstep multiplayer arguments that need the game's data loaded: joining by just the host's address, which checks the host's game is one this game has, and showing an error from a lockstep game started from the menu.
+/// </summary>
+/// <param name="argCount">Argument count.</param>
+/// <param name="argValue">Argument values.</param>
+void HandleLockstepMenuArgs(int argCount, char** argValue) {
+	// Discard the first argument because it's always the executable path/name
+	argCount--;
+	argValue++;
 	// Joining by just the host's address: ask it what its game is started with, and restart the same way, keeping the other arguments, like for testing.
 	// An error from a lockstep game started from the menu gets shown in the menu.
-	for (int i = 0; i + 1 < argCount; ++i) {
+	for (int i = 0; i + 1 < argCount; i += 1 + GetArgumentValueCount(argValue[i])) {
 		std::string currentArg = argValue[i];
 		if (currentArg == "-lockstep-join-auto") {
 			std::vector<std::string> otherArguments;
@@ -667,6 +716,7 @@ int main(int argc, char** argv) {
 	HandleMainArgs(argc, argv);
 
 	g_PresetMan.LoadAllDataModules();
+	HandleLockstepMenuArgs(argc, argv);
 
 	if (!System::IsInExternalModuleValidationMode()) {
 		// Load the different input device icons. This can't be done during UInputMan::Create() because the icon presets don't exist so we need to do this after modules are loaded.

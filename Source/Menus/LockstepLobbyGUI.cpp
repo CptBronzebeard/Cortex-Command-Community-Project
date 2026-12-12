@@ -115,6 +115,14 @@ std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioIn
 	if (!scenarioArguments) {
 		return "The host described its game in a way this game doesn't understand.";
 	}
+	// And it has to be an Activity and Scene this game has, which it would have if it's the same release.
+	auto activityArgument = std::find(scenarioArguments->begin(), scenarioArguments->end(), "-activity");
+	if (activityArgument == scenarioArguments->end() || std::distance(activityArgument, scenarioArguments->end()) < 4) {
+		return "The host's game doesn't say which activity it is.";
+	}
+	if (!dynamic_cast<const GameActivity*>(g_PresetMan.GetEntityPreset(*(activityArgument + 1), *(activityArgument + 2))) || !dynamic_cast<const Scene*>(g_PresetMan.GetEntityPreset("Scene", *(activityArgument + 3)))) {
+		return "The host's game is an activity or scene this game doesn't have.";
+	}
 	arguments = otherArguments;
 	arguments.insert(arguments.end(), scenarioArguments->begin(), scenarioArguments->end());
 	arguments.push_back("-lockstep-join");

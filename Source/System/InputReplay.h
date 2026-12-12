@@ -57,9 +57,11 @@ namespace RTE {
 		/// @return The arguments, one per line.
 		static std::string GetScenarioArguments(int argCount, char** argValue);
 
-		/// Turns a description made by GetScenarioArguments() back into command line arguments. As it can come from another machine, it only takes the arguments that make up a scenario, each with the right number of values.
+		/// Turns a description made by GetScenarioArguments() back into command line arguments, for joining a lockstep game whose host sent it. As it comes from another machine, it's strict about what it takes:
+		/// only the arguments that pick an Activity and Scene, the seed and the player count, and nothing like saved games or modules, which would have this machine load files the host picks.
+		/// Values can't start with a "-", so they can't be taken for arguments, only have characters names of presets have, and numbers have to be numbers in range.
 		/// @param scenario The description.
-		/// @return The arguments, or nothing if the description isn't one GetScenarioArguments() would make.
+		/// @return The arguments, or nothing if the description isn't one a lockstep game is started with.
 		static std::optional<std::vector<std::string>> ParseScenarioArguments(const std::string& scenario);
 
 		/// Gets the input of a player from their real input devices, the way it's recorded.
