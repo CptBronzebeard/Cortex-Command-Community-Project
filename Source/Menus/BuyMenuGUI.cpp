@@ -1120,7 +1120,9 @@ void BuyMenuGUI::Update() {
 
 		int listSize = m_pShopList->GetItemList()->size();
 		if (m_MenuCategory == LOADOUTS && m_DraggedItemIndex != -1) {
-			if (pressDown && m_DraggedItemIndex < listSize - 1) {
+			// The list can have more items than there are loadouts, and dragging moves both, so it can only go as far as both go.
+			int draggableSize = std::min(listSize, static_cast<int>(m_Loadouts.size()));
+			if (pressDown && m_DraggedItemIndex < draggableSize - 1) {
 				m_IsDragging = true;
 				std::swap((*m_pShopList->GetItemList())[m_DraggedItemIndex], (*m_pShopList->GetItemList())[m_DraggedItemIndex + 1]);
 				std::swap((*m_pShopList->GetItemList())[m_DraggedItemIndex]->m_ID, (*m_pShopList->GetItemList())[m_DraggedItemIndex + 1]->m_ID);
@@ -1130,7 +1132,7 @@ void BuyMenuGUI::Update() {
 				m_SelectedLoadoutIndex = -1;
 				m_pShopList->SetSelectedIndex(m_ListItemIndex);
 				g_GUISound.SelectionChangeSound()->Play(m_pController->GetPlayer());
-			} else if (pressUp && m_DraggedItemIndex > 0) {
+			} else if (pressUp && m_DraggedItemIndex > 0 && m_DraggedItemIndex < draggableSize) {
 				m_IsDragging = true;
 				std::swap((*m_pShopList->GetItemList())[m_DraggedItemIndex], (*m_pShopList->GetItemList())[m_DraggedItemIndex - 1]);
 				std::swap((*m_pShopList->GetItemList())[m_DraggedItemIndex]->m_ID, (*m_pShopList->GetItemList())[m_DraggedItemIndex - 1]->m_ID);
@@ -1213,7 +1215,7 @@ void BuyMenuGUI::Update() {
 					}
 				}
 			} else if (pItem->m_ExtraIndex != -1) {
-				if (m_MenuCategory == LOADOUTS) {
+				if (m_MenuCategory == LOADOUTS && pItem->m_ExtraIndex >= 0 && pItem->m_ExtraIndex < static_cast<int>(m_Loadouts.size())) {
 					// This is a loadout preset, so get the description from the preset
 					// Add preset name at the begining to differentiate loadouts from user-defined presets
 					Loadout& loadout = m_Loadouts[pItem->m_ExtraIndex];
@@ -1749,7 +1751,9 @@ void BuyMenuGUI::Update() {
 								int direction = pItem->m_ID > m_DraggedItemIndex ? 1 : -1;
 								for (int i = start; i < end; i++) {
 									int oldIndex = m_DraggedItemIndex;
-									if (oldIndex + direction < 0 || oldIndex + direction >= m_pShopList->GetItemList()->size()) {
+									// The list can have more items than there are loadouts, and dragging moves both, so it can only go as far as both go.
+									int draggableSize = static_cast<int>(std::min(m_pShopList->GetItemList()->size(), m_Loadouts.size()));
+									if (oldIndex < 0 || oldIndex >= draggableSize || oldIndex + direction < 0 || oldIndex + direction >= draggableSize) {
 										break;
 									}
 
