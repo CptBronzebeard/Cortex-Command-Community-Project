@@ -7,6 +7,7 @@ sources += files(
 'InventoryMenuGUI.cpp',
 'LoadingScreen.cpp',
 'MainMenuGUI.cpp',
+'LockstepLobbyGUI.cpp',
 'MetagameGUI.cpp',
 'ModManagerGUI.cpp',
 'ObjectPickerGUI.cpp',

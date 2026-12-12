@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from determinism_test import DEFAULT_ACTIVITIES, write_test_settings  # noqa: E402
 
 
-def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False, pause_player=None, pause_at=None):
+def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False, pause_player=None, pause_at=None, join_by_address=False):
     """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path."""
     activity_type, activity, scene = scenario
     common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
@@ -39,6 +39,9 @@ def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=No
         trace = work_dir / f"player{player + 1}.trace"
         role_args = ["-lockstep-host", str(port)] if player == 0 else ["-lockstep-join", f"127.0.0.1:{port}"]
         args = [options.exe, *common_args, *role_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
+        if join_by_address and player != 0:
+            # Only the host's address, and the game asks the host what to start with.
+            args = [options.exe, "-headless", "-sim-updates", str(options.updates), "-lockstep-join-auto", f"127.0.0.1:{port}", "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
         environment = {**os.environ, "CCCP_SETTINGSPATH": str(settings)}
         if real_time:
             environment["CCCP_HEADLESS_REAL_TIME"] = "1"
@@ -79,6 +82,24 @@ def test_matching(options, scenario, work_dir, port):
             print(f"{name}: FAILED, player {player}'s game played out differently from the host's, but the games didn't notice.", flush=True)
             return False
     print(f"{name}: passed, all {options.players} machines played it out the same.", flush=True)
+    return True
+
+
+def test_join_by_address(options, scenario, work_dir, port):
+    """Joins with only the host's address, as the menu does, and checks the game asks the host what to start with and plays it out the same."""
+    name = f"{scenario[1]} on {scenario[2]}, {options.players} players joining by address"
+    print(f"{name}: playing...", flush=True)
+    results = run_game(options, scenario, work_dir, port, join_by_address=True)
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
+            return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's.", flush=True)
+            return False
+    print(f"{name}: passed, they started the same game from just the address.", flush=True)
     return True
 
 
@@ -211,7 +232,7 @@ def main():
         work_dir = options.work_dir or Path(temp_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:
-            for test in (test_matching, test_desync_recovered, test_pause_recovered, test_crash_rejoin):
+            for test in (test_matching, test_join_by_address, test_desync_recovered, test_pause_recovered, test_crash_rejoin):
                 total += 1
                 passed += test(options, scenario, work_dir, options.port)
 

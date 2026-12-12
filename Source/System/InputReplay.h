@@ -6,6 +6,8 @@
 #include <array>
 #include <cstdint>
 #include <fstream>
+#include <optional>
+#include <vector>
 #include <random>
 #include <string>
 
@@ -54,6 +56,11 @@ namespace RTE {
 		/// @param argValue Argument values, as given to main().
 		/// @return The arguments, one per line.
 		static std::string GetScenarioArguments(int argCount, char** argValue);
+
+		/// Turns a description made by GetScenarioArguments() back into command line arguments. As it can come from another machine, it only takes the arguments that make up a scenario, each with the right number of values.
+		/// @param scenario The description.
+		/// @return The arguments, or nothing if the description isn't one GetScenarioArguments() would make.
+		static std::optional<std::vector<std::string>> ParseScenarioArguments(const std::string& scenario);
 
 		/// Gets the input of a player from their real input devices, the way it's recorded.
 		/// @param player Which player's input devices to read.

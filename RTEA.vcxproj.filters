@@ -424,6 +424,9 @@
     <ClInclude Include="Source\Menus\MainMenuGUI.h">
       <Filter>Menus</Filter>
     </ClInclude>
+    <ClInclude Include="Source\Menus\LockstepLobbyGUI.h">
+      <Filter>Menus</Filter>
+    </ClInclude>
     <ClInclude Include="Source\Menus\MetagameGUI.h">
       <Filter>Menus</Filter>
     </ClInclude>
@@ -1025,6 +1028,9 @@
       <Filter>Menus</Filter>
     </ClCompile>
     <ClCompile Include="Source\Menus\MainMenuGUI.cpp">
+      <Filter>Menus</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Menus\LockstepLobbyGUI.cpp">
       <Filter>Menus</Filter>
     </ClCompile>
     <ClCompile Include="Source\Menus\MetagameGUI.cpp">

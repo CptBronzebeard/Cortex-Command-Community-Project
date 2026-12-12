@@ -55,6 +55,7 @@
 #include "DeterminismChecker.h"
 #include "InputReplay.h"
 #include "LockstepSession.h"
+#include "LockstepLobbyGUI.h"
 
 #include "RenderTarget.h"
 #include "tracy/Tracy.hpp"
@@ -211,6 +212,8 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 			lockstepInputDelay = std::atoi(argValue[++i]);
 		} else if (!lastArg && currentArg == "-lockstep-fuzz-input") {
 			lockstepFuzzInputSeed = static_cast<uint32_t>(std::atoll(argValue[++i]));
+		} else if (currentArg == "-lockstep-from-menu") {
+			LockstepSession::SetLaunchedFromMenu();
 		}
 	}
 
@@ -308,6 +311,30 @@ void HandleMainArgs(int argCount, char** argValue) {
 	if (LockstepSession::IsActive()) {
 		g_ActivityMan.SetHumanPlayersToLaunchWith(LockstepSession::GetPlayerCount());
 	}
+
+	// Joining by just the host's address: ask it what its game is started with, and restart the same way, keeping the other arguments, like for testing.
+	// An error from a lockstep game started from the menu gets shown in the menu.
+	for (int i = 0; i + 1 < argCount; ++i) {
+		std::string currentArg = argValue[i];
+		if (currentArg == "-lockstep-join-auto") {
+			std::vector<std::string> otherArguments;
+			for (int j = 0; j < argCount; ++j) {
+				if (j == i || j == i + 1) {
+					continue;
+				}
+				otherArguments.emplace_back(argValue[j]);
+			}
+			std::string error = "Couldn't join the lockstep game at " + std::string(argValue[i + 1]) + ": " + LockstepLobbyGUI::JoinByAddress(argValue[i + 1], otherArguments);
+			if (System::IsInHeadlessMode()) {
+				std::cerr << error << std::endl;
+			} else {
+				RTEError::ShowMessageBox(error);
+			}
+			std::exit(EXIT_FAILURE);
+		} else if (currentArg == "-lockstep-error") {
+			LockstepLobbyGUI::OpenMenuWindowWithMessage(argValue[i + 1]);
+		}
+	}
 }
 
 /// <summary>
@@ -386,7 +413,8 @@ void RunMenuLoop() {
 			g_WindowMan.CompleteResolutionChange();
 		}
 
-		if (g_MenuMan.Update()) {
+		// The lockstep multiplayer window takes the input while it's open, rather than the menu under it.
+		if (!LockstepLobbyGUI::IsMenuWindowOpen() && g_MenuMan.Update()) {
 			g_UInputMan.EndFrame();
 			break;
 		}
@@ -398,6 +426,7 @@ void RunMenuLoop() {
 		g_MenuMan.Draw();
 		g_ConsoleMan.Draw(g_FrameMan.GetBackBuffer32());
 		g_WindowMan.GetScreenBuffer()->End();
+		LockstepLobbyGUI::UpdateMenuWindow();
 		g_WindowMan.UploadFrame();
 	}
 
@@ -580,6 +609,7 @@ void RunGameLoop() {
 			updatesSinceDrawnWhileCatchingUp = 0;
 			g_FrameMan.Draw();
 			g_WindowMan.DrawPostProcessBuffer();
+			LockstepLobbyGUI::UpdateGameWindow();
 			g_WindowMan.UploadFrame();
 		}
 

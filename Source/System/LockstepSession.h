@@ -102,6 +102,56 @@ namespace RTE {
 		/// @return The build ID.
 		static std::string GetBuildID();
 
+		/// Restarts this program with other arguments, as when starting to host or join a lockstep game from the menus. A lockstep game needs the game set up a certain way from the start, which only starting it with the arguments for it does. Only returns if restarting fails.
+		/// @param arguments The arguments to restart with, not counting the program itself.
+		/// @return What went wrong, as restarting doesn't return otherwise.
+		static std::string RelaunchWithArguments(const std::vector<std::string>& arguments);
+
+		/// What the lobby shows about the game this machine hosts or has joined.
+		struct LobbyInfo {
+			bool IsHost = false; //!< Whether this machine hosts the game.
+			bool Started = false; //!< Whether the game has started.
+			int PlayerCount = 0; //!< How many players the game is for.
+			int LocalPlayer = Players::NoPlayer; //!< Which player this machine plays as, if it knows yet.
+			std::vector<std::string> PlayerStatuses; //!< For the host, how each player is doing, like "joined" or "waiting".
+			std::vector<std::string> JoinAddresses; //!< For the host, the addresses others can join at.
+		};
+
+		/// Gets what the lobby shows about the game this machine hosts or has joined.
+		/// @return The lobby info.
+		static LobbyInfo GetLobbyInfo();
+
+		/// What a host says about its game when asked, before joining it.
+		struct ScenarioInfo {
+			bool Compatible = false; //!< Whether this machine can join the game, as far as its build and game resolution go.
+			std::string Incompatibility; //!< Why this machine can't join, if it can't.
+			std::string Scenario; //!< What the game is started with, which a joining machine starts with too.
+			int PlayerCount = 0; //!< How many players the game is for.
+			int JoinedCount = 0; //!< How many players have joined so far.
+			bool Started = false; //!< Whether the game has started already.
+		};
+
+		/// Gets whether this machine kept a token to rejoin a game with, from having been in it before.
+		/// @param hostAddress The host's address and port, as in "192.168.1.5:27450".
+		/// @param scenario What the game is started with.
+		/// @return Whether there's a token kept for that game.
+		static bool HasKeptRejoinToken(const std::string& hostAddress, const std::string& scenario) { return ReadKeptRejoinToken(hostAddress, scenario) != 0; }
+
+		/// Lets the session know the game was started from the lockstep multiplayer menu, so if it fails, it goes back to the menu to say why, rather than quitting.
+		static void SetLaunchedFromMenu() { s_LaunchedFromMenu = true; }
+
+		/// Starts asking a host what its game is started with, so this machine can start the same way to join it. Done from the menus, before there's any lockstep game going on this machine.
+		/// @param hostAddress The address of the host.
+		/// @param port The port the host listens on.
+		/// @return Whether asking could be started.
+		static bool StartScenarioQuery(const std::string& hostAddress, unsigned short port);
+
+		/// Gets how asking a host what its game is started with is going. Has to be called every frame while it is.
+		/// @param info Filled in with what the host said, once it said it.
+		/// @param error Filled in with what went wrong, if something did.
+		/// @return 0 while still waiting on the host, 1 when the host answered, -1 when it failed.
+		static int PollScenarioQuery(ScenarioInfo& info, std::string& error);
+
 	private:
 		enum class Role {
 			None,
@@ -151,11 +201,25 @@ namespace RTE {
 		static std::array<int64_t, Players::MaxPlayerCount> s_PlayerLiveFrom; //!< For the host, the first sim update each player's own input is used for, since they joined or caught up. Their input before that is left empty.
 		static std::array<int64_t, Players::MaxPlayerCount> s_PlayerProgress; //!< For the host, the last sim update each player's machine has run, as far as the host knows.
 		static std::array<std::vector<int64_t>, Players::MaxPlayerCount> s_PlayerResyncTimes; //!< For the host, when each player had to resync, in real time milliseconds, to tell when a machine keeps desyncing.
+		static std::array<int64_t, Players::MaxPlayerCount> s_PlayerCatchUpFrom; //!< For the host, the sim update a rejoined or paused player's machine has to have got to before it can have caught up: how much input it was sent, or where it paused.
 		static int64_t s_RejoinHistorySimUpdates; //!< For a rejoining machine, how many sim updates of input the host is sending it to catch up with.
 		static int64_t s_NextHistorySimUpdate; //!< For a rejoining machine, the sim update the next input to catch up with from the host has to start at, as it comes in order.
 		static std::array<uint64_t, Players::MaxPlayerCount> s_PlayerRejoinTokens; //!< For the host, the secret each player's machine got when it joined, which it has to show to rejoin as that player.
 		static uint64_t s_RejoinToken; //!< For a joining machine, the secret the host gave it, to show when rejoining.
 		static std::string s_HostAddress; //!< For a joining machine, the address and port of the host, which the rejoin token is kept with.
+		static unsigned short s_Port; //!< For the host, the port it listens on.
+		static bool s_LaunchedFromMenu; //!< Whether the game was started from the lockstep multiplayer menu.
+
+		/// Reads the token kept for rejoining a game, if there's one for it.
+		/// @param hostAddress The host's address and port.
+		/// @param scenario What the game is started with.
+		/// @return The token, or 0 if there's none kept for that game.
+		static uint64_t ReadKeptRejoinToken(const std::string& hostAddress, const std::string& scenario);
+
+		/// Restarts this program with the given command line. Only returns if that fails.
+		/// @param commandLine The command line, starting with the program itself.
+		/// @return What went wrong, as restarting doesn't return otherwise.
+		static std::string ExecuteCommandLine(std::vector<std::string> commandLine);
 
 		/// Gets the file a joining machine keeps its rejoin token in, so it can rejoin after it crashed or was closed, by starting again the same way.
 		/// @return The path of the file.

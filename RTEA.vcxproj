@@ -947,6 +947,7 @@
     <ClInclude Include="Source\Menus\BuyMenuGUI.h" />
     <ClInclude Include="Source\Menus\GibEditorGUI.h" />
     <ClInclude Include="Source\Menus\MainMenuGUI.h" />
+    <ClInclude Include="Source\Menus\LockstepLobbyGUI.h" />
     <ClInclude Include="Source\Menus\MetagameGUI.h" />
     <ClInclude Include="Source\Menus\ObjectPickerGUI.h" />
     <ClInclude Include="Source\Menus\ScenarioGUI.h" />
@@ -1482,6 +1483,7 @@
     <ClCompile Include="Source\Menus\BuyMenuGUI.cpp" />
     <ClCompile Include="Source\Menus\GibEditorGUI.cpp" />
     <ClCompile Include="Source\Menus\MainMenuGUI.cpp" />
+    <ClCompile Include="Source\Menus\LockstepLobbyGUI.cpp" />
     <ClCompile Include="Source\Menus\MetagameGUI.cpp" />
     <ClCompile Include="Source\Menus\ObjectPickerGUI.cpp" />
     <ClCompile Include="Source\Menus\ScenarioGUI.cpp" />

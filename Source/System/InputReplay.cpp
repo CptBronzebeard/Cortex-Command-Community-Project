@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <string_view>
 #include <unordered_map>
 
@@ -50,9 +51,9 @@ namespace {
 	}
 } // namespace
 
-std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
-	// How many values follow each argument that decides what the run plays out as. Anything else, like being headless or how long to run for, can differ between recording and playing back.
-	static const std::unordered_map<std::string_view, int> scenarioArguments = {
+namespace {
+	/// How many values follow each argument that decides what a run plays out as. Anything else, like being headless or how long to run for, can differ between recording and playing back.
+	const std::unordered_map<std::string_view, int> c_ScenarioArguments = {
 	    {"-seed", 1},
 	    {"-activity", 3},
 	    {"-save", 1},
@@ -60,6 +61,10 @@ std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
 	    {"-module", 1},
 	    {"-lockstep-players", 1},
 	};
+} // namespace
+
+std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
+	const auto& scenarioArguments = c_ScenarioArguments;
 
 	std::string scenario;
 	for (int i = 1; i < argCount; ++i) {
@@ -74,6 +79,42 @@ std::string InputReplay::GetScenarioArguments(int argCount, char** argValue) {
 		scenario += "\n";
 	}
 	return scenario;
+}
+
+std::optional<std::vector<std::string>> InputReplay::ParseScenarioArguments(const std::string& scenario) {
+	std::vector<std::string> arguments;
+	std::istringstream lines(scenario);
+	std::string line;
+	while (std::getline(lines, line)) {
+		size_t nameEnd = line.find(' ');
+		std::string name = line.substr(0, nameEnd);
+		auto scenarioArgument = c_ScenarioArguments.find(name);
+		if (scenarioArgument == c_ScenarioArguments.end()) {
+			return std::nullopt;
+		}
+		arguments.push_back(name);
+		// Each value is quoted, and can't have quotes or control characters in it.
+		size_t position = nameEnd;
+		for (int value = 0; value < scenarioArgument->second; ++value) {
+			if (position == std::string::npos || position + 1 >= line.size() || line[position] != ' ' || line[position + 1] != '"') {
+				return std::nullopt;
+			}
+			size_t valueEnd = line.find('"', position + 2);
+			if (valueEnd == std::string::npos) {
+				return std::nullopt;
+			}
+			std::string valueText = line.substr(position + 2, valueEnd - position - 2);
+			if (std::any_of(valueText.begin(), valueText.end(), [](char character) { return static_cast<unsigned char>(character) < 0x20 || character == 0x7F; })) {
+				return std::nullopt;
+			}
+			arguments.push_back(valueText);
+			position = valueEnd + 1;
+		}
+		if (position != line.size()) {
+			return std::nullopt;
+		}
+	}
+	return arguments;
 }
 
 void InputReplay::OpenReplayFile(const std::string& replayFilePath, std::ios::openmode openMode) {

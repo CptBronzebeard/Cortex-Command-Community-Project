@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <random>
 #include <deque>
@@ -56,11 +57,14 @@ std::array<LockstepSession::PlayerState, Players::MaxPlayerCount> LockstepSessio
 std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerLiveFrom;
 std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerProgress;
 std::array<std::vector<int64_t>, Players::MaxPlayerCount> LockstepSession::s_PlayerResyncTimes;
+std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerCatchUpFrom{};
 int64_t LockstepSession::s_RejoinHistorySimUpdates = 0;
 int64_t LockstepSession::s_NextHistorySimUpdate = 1;
 std::array<uint64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerRejoinTokens{};
 uint64_t LockstepSession::s_RejoinToken = 0;
 std::string LockstepSession::s_HostAddress;
+unsigned short LockstepSession::s_Port = 0;
+bool LockstepSession::s_LaunchedFromMenu = false;
 int64_t LockstepSession::s_WaitingSince = -1;
 
 namespace {
@@ -77,11 +81,13 @@ namespace {
 		LockstepRejoin, //!< The host lets a machine rejoin a game that's going: the input delay, how many sim updates of input it'll send to catch up with.
 		LockstepInputHistory, //!< The host sends a rejoining machine input to catch up with: the first sim update, how many there are, an input frame for each player of each.
 		LockstepCaughtUp, //!< A rejoined or unpaused machine has caught up with the host: the last sim update it ran.
-		LockstepPause //!< A joining machine's player paused, so its simulation is stopping for a while.
+		LockstepPause, //!< A joining machine's player paused, so its simulation is stopping for a while.
+		LockstepQuery, //!< A machine that's thinking of joining asks the host about its game.
+		LockstepScenarioInfo //!< The host answers a LockstepQuery: protocol version, build ID, scenario, game resolution, player count, how many have joined, whether it's started.
 	};
-	static_assert(ID_USER_PACKET_ENUM + 100 + 11 <= 255, "Lockstep message IDs don't fit in a byte!");
+	static_assert(ID_USER_PACKET_ENUM + 100 + 13 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 6; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 7; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
@@ -266,6 +272,19 @@ bool LockstepSession::SimUpdateInput::IsComplete(int playerCount) const {
 	return true;
 }
 
+uint64_t LockstepSession::ReadKeptRejoinToken(const std::string& hostAddress, const std::string& scenario) {
+	std::ifstream tokenFile(GetRejoinTokenFilePath());
+	if (!tokenFile.is_open()) {
+		return 0;
+	}
+	std::string keptHostAddress;
+	std::string keptToken;
+	std::getline(tokenFile, keptHostAddress);
+	std::getline(tokenFile, keptToken);
+	std::string keptScenario((std::istreambuf_iterator<char>(tokenFile)), std::istreambuf_iterator<char>());
+	return (keptHostAddress == hostAddress && keptScenario == scenario) ? std::strtoull(keptToken.c_str(), nullptr, 10) : 0;
+}
+
 std::string LockstepSession::GetRejoinTokenFilePath() {
 	// Several copies of the game on one machine, as when testing, each have settings of their own, so each gets its rejoin token kept next to them, rather than taking each other's.
 	if (const char* settingsPath = std::getenv("CCCP_SETTINGSPATH")) {
@@ -299,6 +318,7 @@ void LockstepSession::StartHosting(unsigned short port, int playerCount, int inp
 	// Room for one more connection than there are other players, so a machine can rejoin before its old connection has timed out.
 	s_Peer->SetMaximumIncomingConnections(static_cast<unsigned short>(s_PlayerCount));
 	s_Role = Role::Host;
+	s_Port = port;
 	std::cerr << "Lockstep: hosting on port " << port << " for " << s_PlayerCount << " players." << std::endl;
 }
 
@@ -318,15 +338,8 @@ void LockstepSession::StartJoining(const std::string& hostAddress, unsigned shor
 	// A machine that restarted to catch up got the token it rejoins with from before it restarted. One that crashed or was closed kept it in a file, for the same host and arguments.
 	if (const char* rejoinToken = std::getenv("CCCP_LOCKSTEP_REJOIN_TOKEN")) {
 		s_RejoinToken = std::strtoull(rejoinToken, nullptr, 10);
-	} else if (std::ifstream tokenFile(GetRejoinTokenFilePath()); tokenFile.is_open()) {
-		std::string keptHostAddress;
-		std::string keptToken;
-		std::getline(tokenFile, keptHostAddress);
-		std::getline(tokenFile, keptToken);
-		std::string keptScenario((std::istreambuf_iterator<char>(tokenFile)), std::istreambuf_iterator<char>());
-		if (keptHostAddress == s_HostAddress && keptScenario == scenario) {
-			s_RejoinToken = std::strtoull(keptToken.c_str(), nullptr, 10);
-		}
+	} else {
+		s_RejoinToken = ReadKeptRejoinToken(s_HostAddress, scenario);
 	}
 	std::cerr << "Lockstep: joining " << hostAddress << ":" << port << "." << std::endl;
 }
@@ -413,7 +426,7 @@ void LockstepSession::Update() {
 				}
 				break;
 			default:
-				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepPause) {
+				if (packet->data[0] >= LockstepHello && packet->data[0] <= LockstepQuery) {
 					HandleMessage(packet->data, packet->length, packet->guid.g);
 				}
 				break;
@@ -451,6 +464,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepStateHash:
 		case LockstepCaughtUp:
 		case LockstepPause:
+		case LockstepQuery:
 			if (s_Role != Role::Host) {
 				return;
 			}
@@ -497,10 +511,10 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			if (rejection.empty() && freePlayer == Players::NoPlayer) {
 				rejection = s_Started ? "The game has already started, and only players who were in it can rejoin." : "The game is full.";
 			}
-			// Taking the place of a player who isn't away yet means cutting off their connection, so it also has to come from the same address as that connection, as more evidence it's the same machine coming back.
+			// The token goes over the network unencrypted, so rejoining also has to come from the IP address the player joined from, which someone who overheard the token can't easily do.
 			std::string senderIPAddress = s_Peer->GetSystemAddressFromGuid(senderGUID).ToString(false);
-			if (rejection.empty() && s_Started && s_PlayerStates[freePlayer] != PlayerState::Away && s_PlayerIPAddresses[freePlayer] != senderIPAddress) {
-				rejection = "That player is still in the game, from somewhere else.";
+			if (rejection.empty() && s_Started && s_PlayerIPAddresses[freePlayer] != senderIPAddress) {
+				rejection = "That player joined from somewhere else, and can only rejoin from there.";
 			}
 			if (!rejection.empty()) {
 				Send(MessageWriter(LockstepReject).WriteString(rejection), senderGUID);
@@ -647,7 +661,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepCaughtUp: {
 			int64_t simUpdate = reader.Read<int64_t>();
 			int player = playerOfSender();
-			if (reader.IsValid() && player != Players::NoPlayer && (s_PlayerStates[player] == PlayerState::CatchingUp || s_PlayerStates[player] == PlayerState::Paused) && simUpdate <= GetGameSimUpdate()) {
+			if (reader.IsValid() && player != Players::NoPlayer && (s_PlayerStates[player] == PlayerState::CatchingUp || s_PlayerStates[player] == PlayerState::Paused) && simUpdate >= s_PlayerCatchUpFrom[player] && simUpdate <= GetGameSimUpdate()) {
 				// The machine sends its input from the sim update the input delay after the next one it runs. If the host is already past that, it goes from the next one the host runs, and the machine's input for the ones in between goes unused.
 				s_PlayerStates[player] = PlayerState::Live;
 				s_PlayerLiveFrom[player] = std::max(simUpdate + 1 + s_InputDelay, GetGameSimUpdate() + 1);
@@ -657,11 +671,18 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			}
 			break;
 		}
+		case LockstepQuery: {
+			// Anyone can ask, as it's what lets them start the game the same way to join it. They disconnect once they have the answer.
+			int joinedCount = static_cast<int>(std::count_if(s_PlayerStates.begin(), s_PlayerStates.begin() + s_PlayerCount, [](PlayerState state) { return state != PlayerState::NotJoined; }));
+			Send(MessageWriter(LockstepScenarioInfo).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(static_cast<int32_t>(s_PlayerCount)).Write(static_cast<int32_t>(joinedCount)).Write(static_cast<uint8_t>(s_Started ? 1 : 0)), senderGUID);
+			break;
+		}
 		case LockstepPause: {
 			int player = playerOfSender();
 			if (player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::Live) {
 				// The game goes on without them until they unpause and catch up.
 				s_PlayerStates[player] = PlayerState::Paused;
+				s_PlayerCatchUpFrom[player] = std::max<int64_t>(0, std::min(s_PlayerProgress[player], GetGameSimUpdate()));
 				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " paused. The game goes on without them.");
 				std::cerr << "Lockstep: player " << player + 1 << " paused." << std::endl;
 			}
@@ -683,6 +704,7 @@ void LockstepSession::RejoinPlayer(int player) {
 	s_PlayerProgress[player] = 0;
 
 	int64_t historySimUpdates = static_cast<int64_t>(s_InputHistory.size());
+	s_PlayerCatchUpFrom[player] = historySimUpdates;
 	Send(MessageWriter(LockstepRejoin).Write(static_cast<int32_t>(s_InputDelay)).Write(historySimUpdates), s_PlayerGUIDs[player]);
 	for (int64_t firstSimUpdate = 1; firstSimUpdate <= historySimUpdates; firstSimUpdate += c_InputHistoryChunkSize) {
 		int64_t count = std::min(c_InputHistoryChunkSize, historySimUpdates - firstSimUpdate + 1);
@@ -866,7 +888,17 @@ void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
 	std::erase_if(resyncTimes, [now](int64_t resyncTime) { return now - resyncTime > c_ResyncWindowMS; });
 	resyncTimes.push_back(now);
 	if (static_cast<int>(resyncTimes.size()) > c_MaxResyncs) {
-		Fail("Player " + std::to_string(player + 1) + "'s game keeps desyncing from the host's, most recently at sim update " + std::to_string(simUpdate) + ".");
+		// Catching up again won't fix whatever keeps it from playing out the same, so it's dropped from the game for good, and the others play on.
+		g_ConsoleMan.PrintString("ERROR: Player " + std::to_string(player + 1) + "'s game keeps desyncing from the host's, most recently at sim update " + std::to_string(simUpdate) + ", so they're out of the game.");
+		std::cerr << "Lockstep: player " << player + 1 << " keeps desyncing, dropping them from the game." << std::endl;
+		s_PlayerStates[player] = PlayerState::Away;
+		s_PlayerRejoinTokens[player] = 0;
+		s_Peer->CloseConnection(s_PlayerGUIDs[player], true);
+		for (auto& [inputSimUpdate, input]: s_Input) {
+			if (inputSimUpdate > GetGameSimUpdate()) {
+				input.Frames[player].reset();
+			}
+		}
 		return;
 	}
 
@@ -930,7 +962,17 @@ void LockstepSession::Relaunch() {
 #endif
 	std::cerr << std::flush;
 
-	std::vector<std::string> relaunchArguments = s_RelaunchCommand;
+	std::string error = ExecuteCommandLine(s_RelaunchCommand);
+	s_Role = Role::None;
+	Fail("This machine's game stopped matching the host's, and restarting to catch up again failed: " + error);
+}
+
+std::string LockstepSession::ExecuteCommandLine(std::vector<std::string> commandLine) {
+	if (commandLine.empty()) {
+		return "There's no program to restart.";
+	}
+	std::cerr << std::flush;
+	std::vector<std::string> relaunchArguments = std::move(commandLine);
 #ifdef _WIN32
 	// _execv joins the arguments together with spaces, without quoting them, so ones with spaces in them, like "Dummy Assault", get quoted here the way the C runtime splits them up again.
 	for (size_t i = 1; i < relaunchArguments.size(); ++i) {
@@ -969,8 +1011,131 @@ void LockstepSession::Relaunch() {
 	execv(arguments[0], arguments.data());
 #endif
 	// The exec functions only return when they fail.
-	s_Role = Role::None;
-	Fail("This machine's game stopped matching the host's, and restarting to catch up again failed.");
+	return std::string("Couldn't restart the game: ") + std::strerror(errno);
+}
+
+std::string LockstepSession::RelaunchWithArguments(const std::vector<std::string>& arguments) {
+	if (s_RelaunchCommand.empty()) {
+		return "Don't know how this program was started, to restart it.";
+	}
+	if (s_Peer) {
+		SendDelayedMessages(true);
+		s_Peer->Shutdown(300);
+		RakNet::RakPeerInterface::DestroyInstance(s_Peer);
+		s_Peer = nullptr;
+		s_Role = Role::None;
+	}
+	std::vector<std::string> commandLine = {s_RelaunchCommand.front()};
+	commandLine.insert(commandLine.end(), arguments.begin(), arguments.end());
+	return ExecuteCommandLine(std::move(commandLine));
+}
+
+LockstepSession::LobbyInfo LockstepSession::GetLobbyInfo() {
+	LobbyInfo info;
+	info.IsHost = s_Role == Role::Host;
+	info.Started = s_Started;
+	info.PlayerCount = s_PlayerCount;
+	info.LocalPlayer = s_LocalPlayer;
+	if (s_Role == Role::Host) {
+		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+			switch (s_PlayerStates[player]) {
+				case PlayerState::NotJoined: info.PlayerStatuses.emplace_back("waiting to join"); break;
+				case PlayerState::Live: info.PlayerStatuses.emplace_back(player == s_LocalPlayer ? "you, the host" : "joined"); break;
+				case PlayerState::Away: info.PlayerStatuses.emplace_back("away"); break;
+				case PlayerState::Paused: info.PlayerStatuses.emplace_back("paused"); break;
+				case PlayerState::CatchingUp: info.PlayerStatuses.emplace_back("catching up"); break;
+			}
+		}
+		if (s_Peer) {
+			for (unsigned index = 0; index < s_Peer->GetNumberOfAddresses(); ++index) {
+				std::string address = s_Peer->GetLocalIP(index);
+				if (!address.empty() && address != "127.0.0.1" && address.find(':') == std::string::npos) {
+					info.JoinAddresses.emplace_back(address + ":" + std::to_string(s_Port));
+				}
+			}
+		}
+	}
+	return info;
+}
+
+namespace {
+	RakNet::RakPeerInterface* s_QueryPeer = nullptr; //!< The RakNet peer asking a host about its game, before joining it.
+	int64_t s_QueryGiveUpAt = 0; //!< When to give up on the host answering, in real time milliseconds.
+
+	void StopScenarioQuery() {
+		if (s_QueryPeer) {
+			s_QueryPeer->Shutdown(100);
+			RakNet::RakPeerInterface::DestroyInstance(s_QueryPeer);
+			s_QueryPeer = nullptr;
+		}
+	}
+} // namespace
+
+bool LockstepSession::StartScenarioQuery(const std::string& hostAddress, unsigned short port) {
+	StopScenarioQuery();
+	s_QueryPeer = RakNet::RakPeerInterface::GetInstance();
+	RakNet::SocketDescriptor socketDescriptor;
+	socketDescriptor.socketFamily = AF_INET;
+	if (s_QueryPeer->Startup(1, &socketDescriptor, 1) != RakNet::RAKNET_STARTED || s_QueryPeer->Connect(hostAddress.c_str(), port, nullptr, 0) != RakNet::CONNECTION_ATTEMPT_STARTED) {
+		StopScenarioQuery();
+		return false;
+	}
+	s_QueryGiveUpAt = GetRealTimeMS() + 10000;
+	return true;
+}
+
+int LockstepSession::PollScenarioQuery(ScenarioInfo& info, std::string& error) {
+	if (!s_QueryPeer) {
+		error = "Not asking a host about its game.";
+		return -1;
+	}
+	for (RakNet::Packet* packet = s_QueryPeer->Receive(); packet; s_QueryPeer->DeallocatePacket(packet), packet = s_QueryPeer->Receive()) {
+		switch (packet->data[0]) {
+			case ID_CONNECTION_REQUEST_ACCEPTED: {
+				std::string query = MessageWriter(LockstepQuery).GetData();
+				s_QueryPeer->Send(query.data(), static_cast<int>(query.size()), HIGH_PRIORITY, RELIABLE_ORDERED, 0, packet->guid, false);
+				break;
+			}
+			case ID_CONNECTION_ATTEMPT_FAILED:
+			case ID_NO_FREE_INCOMING_CONNECTIONS:
+			case ID_DISCONNECTION_NOTIFICATION:
+			case ID_CONNECTION_LOST:
+				error = packet->data[0] == ID_NO_FREE_INCOMING_CONNECTIONS ? "The host has no room for more connections." : "Couldn't reach the host.";
+				s_QueryPeer->DeallocatePacket(packet);
+				StopScenarioQuery();
+				return -1;
+			case LockstepScenarioInfo: {
+				MessageReader reader(packet->data, packet->length);
+				uint32_t protocolVersion = reader.Read<uint32_t>();
+				std::string buildID = reader.ReadString();
+				info.Scenario = reader.ReadString();
+				int32_t resX = reader.Read<int32_t>();
+				int32_t resY = reader.Read<int32_t>();
+				info.PlayerCount = reader.Read<int32_t>();
+				info.JoinedCount = reader.Read<int32_t>();
+				info.Started = reader.Read<uint8_t>() != 0;
+				if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
+					info.Incompatibility = "The host runs a different version of the game.";
+				} else if (buildID != GetBuildID()) {
+					info.Incompatibility = "The host runs a different build of the game (" + buildID + ", this is " + GetBuildID() + "). Everyone has to play the same release on the same OS.";
+				} else if (resX != g_WindowMan.GetResX() || resY != g_WindowMan.GetResY()) {
+					info.Incompatibility = "The host plays at a game resolution of " + std::to_string(resX) + "x" + std::to_string(resY) + ", but this game's is " + std::to_string(g_WindowMan.GetResX()) + "x" + std::to_string(g_WindowMan.GetResY()) + ". Set the same resolution in the video settings.";
+				}
+				info.Compatible = info.Incompatibility.empty();
+				s_QueryPeer->DeallocatePacket(packet);
+				StopScenarioQuery();
+				return 1;
+			}
+			default:
+				break;
+		}
+	}
+	if (GetRealTimeMS() > s_QueryGiveUpAt) {
+		error = "The host didn't answer.";
+		StopScenarioQuery();
+		return -1;
+	}
+	return 0;
 }
 
 std::string LockstepSession::GetStatusText() {
@@ -1025,6 +1190,10 @@ void LockstepSession::Fail(const std::string& message) {
 	std::cerr << "Lockstep game failed: " << message << std::endl;
 	g_ConsoleMan.PrintString("ERROR: " + message);
 	g_UInputMan.ClearVirtualPlayerInput();
+	// A game started from the menu goes back to it, to say what went wrong, rather than just quitting. That only returns if restarting fails.
+	if (s_LaunchedFromMenu && !System::IsInHeadlessMode()) {
+		RelaunchWithArguments({"-lockstep-error", message});
+	}
 	System::SetQuit(true);
 }
 
