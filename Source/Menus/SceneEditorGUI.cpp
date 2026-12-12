@@ -116,7 +116,7 @@ int SceneEditorGUI::Create(Controller* pController, FeatureSets featureSet, int 
 	m_RepeatStartTimer.Reset();
 	m_RepeatTimer.Reset();
 	m_RevealTimer.Reset();
-	m_RevealTimer.SetRealTimeLimitMS(100);
+	m_RevealTimer.SetSimTimeLimitMS(100);
 
 	// Check if we need to check for a clear path to orbit
 	m_RequireClearPathToOrbit = false;
@@ -335,9 +335,9 @@ void SceneEditorGUI::Update() {
 	}
 
 	// Check if any direction has been held for the starting amount of time to get into repeat mode
-	if (m_RepeatStartTimer.IsPastRealMS(200)) {
+	if (m_RepeatStartTimer.IsPastSimMS(200)) {
 		// Check for the repeat interval
-		if (m_RepeatTimer.IsPastRealMS(30)) {
+		if (m_RepeatTimer.IsPastSimMS(30)) {
 			if (m_pController->IsState(MOVE_RIGHT))
 				pressRight = true;
 			else if (m_pController->IsState(MOVE_LEFT))
@@ -725,7 +725,7 @@ void SceneEditorGUI::Update() {
 		// TODO: THIS!!!
 
 		// Disable snapping after a small interval of holding down the button, to avoid unintentional nudges when just placing on the grid
-		if (m_pController->IsState(PRIMARY_ACTION) && m_BlinkTimer.IsPastRealMS(333) && m_GridSnapping) {
+		if (m_pController->IsState(PRIMARY_ACTION) && m_BlinkTimer.IsPastSimMS(333) && m_GridSnapping) {
 			m_GridSnapping = false;
 			m_CursorPos = g_SceneMan.SnapPosition(m_CursorPos);
 		}
@@ -736,7 +736,7 @@ void SceneEditorGUI::Update() {
 			m_ModeChanged = true;
 		}
 		// If previous mode was moving, tear the gib loose if the button is released to soo
-		else if (m_PreviousMode == MOVINGOBJECT && m_pController->IsState(RELEASE_PRIMARY) && !m_BlinkTimer.IsPastRealMS(150)) {
+		else if (m_PreviousMode == MOVINGOBJECT && m_pController->IsState(RELEASE_PRIMARY) && !m_BlinkTimer.IsPastSimMS(150)) {
 			m_EditorGUIMode = ADDINGOBJECT;
 			m_ModeChanged = true;
 		}
@@ -1164,9 +1164,9 @@ void SceneEditorGUI::Update() {
 	}
 
 	// Animate the reveal index so it is clear which order blueprint things are placed/built
-	if (m_RevealTimer.IsPastRealTimeLimit()) {
+	if (m_RevealTimer.IsPastSimTimeLimit()) {
 		// Make the animation stop at full built and only reset after the pause
-		if (m_RevealTimer.GetRealTimeLimitMS() > (BLUEPRINTREVEALRATE * 2))
+		if (m_RevealTimer.GetSimTimeLimitMS() > (BLUEPRINTREVEALRATE * 2))
 			m_RevealIndex = 0;
 		else
 			m_RevealIndex++;
@@ -1174,9 +1174,9 @@ void SceneEditorGUI::Update() {
 		// Loop
 		if (m_RevealIndex >= g_SceneMan.GetScene()->GetPlacedObjects(m_FeatureSet == BLUEPRINTEDIT ? Scene::BLUEPRINT : Scene::AIPLAN)->size())
 			// Set a long time when reset so the animation won't look so spazzy if there's only a few objects yet
-			m_RevealTimer.SetRealTimeLimitMS(BLUEPRINTREVEALPAUSE);
+			m_RevealTimer.SetSimTimeLimitMS(BLUEPRINTREVEALPAUSE);
 		else
-			m_RevealTimer.SetRealTimeLimitMS(BLUEPRINTREVEALRATE);
+			m_RevealTimer.SetSimTimeLimitMS(BLUEPRINTREVEALRATE);
 
 		m_RevealTimer.Reset();
 	}

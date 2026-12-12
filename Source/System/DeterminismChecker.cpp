@@ -26,6 +26,7 @@ DeterminismChecker::Mode DeterminismChecker::s_Mode = Mode::Inactive;
 bool DeterminismChecker::s_Diverged = false;
 std::string DeterminismChecker::s_TraceFilePath;
 std::fstream DeterminismChecker::s_TraceFile;
+std::ofstream DeterminismChecker::s_ActorDumpFile;
 std::thread::id DeterminismChecker::s_MainThreadID;
 
 void DeterminismChecker::StartRecording(const std::string& traceFilePath) {
@@ -47,6 +48,10 @@ void DeterminismChecker::OpenTraceFile(const std::string& traceFilePath, std::io
 		std::exit(EXIT_FAILURE);
 	}
 	s_MainThreadID = std::this_thread::get_id();
+
+	if (const char* actorDumpPath = std::getenv("CCCP_DETERMINISM_ACTOR_DUMP")) {
+		s_ActorDumpFile.open(actorDumpPath, std::ios::out | std::ios::trunc);
+	}
 }
 
 void DeterminismChecker::Stop() {
@@ -95,6 +100,15 @@ void DeterminismChecker::CheckpointSimState(std::string_view label, bool checkSc
 	const LuaStatesArray& luaStates = g_LuaMan.GetThreadedScriptStates();
 	for (size_t i = 0; i < luaStates.size(); ++i) {
 		Checkpoint(std::format("{} - Lua state {} RNG", label, i), luaStates[i].GetRandomGenerator().PeekNext());
+	}
+
+	if (s_ActorDumpFile.is_open()) {
+		// The dump can get huge, so it can be limited to the sim updates around where a divergence is known to be.
+		static const long long dumpFromSimUpdate = std::getenv("CCCP_DETERMINISM_DUMP_FROM") ? std::atoll(std::getenv("CCCP_DETERMINISM_DUMP_FROM")) : 0;
+		static const bool dumpItemsAndParticles = std::getenv("CCCP_DETERMINISM_DUMP_ALL_MOS") != nullptr;
+		if (g_TimerMan.GetSimUpdateCount() >= dumpFromSimUpdate) {
+			g_MovableMan.WriteActorDebugStates(s_ActorDumpFile, std::format("{} [{}]", g_TimerMan.GetSimUpdateCount(), label), dumpItemsAndParticles);
+		}
 	}
 
 	StateHasher movableObjectsHasher;

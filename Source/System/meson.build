@@ -20,6 +20,8 @@ sources += files(
 'RTETools.cpp',
 'System.cpp',
 'DeterminismChecker.cpp',
+'InputReplay.cpp',
+'PlayerInputFrame.cpp',
 'InputMapping.cpp',
 'PathFinder.cpp',
 'DataModule.cpp',

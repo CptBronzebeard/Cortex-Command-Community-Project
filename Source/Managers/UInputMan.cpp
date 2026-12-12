@@ -36,6 +36,7 @@ void UInputMan::Clear() {
 	m_TextInput.clear();
 	m_NumJoysticks = 0;
 	m_OverrideInput = false;
+	m_VirtualPlayerInput.fill(std::nullopt);
 	m_MouseSensitivity = 0.6F;
 	m_TrapMousePos = false;
 	m_PlayerScreenMouseBounds = {0, 0, 0, 0};
@@ -135,7 +136,65 @@ void UInputMan::LoadDeviceIcons() {
 	}
 }
 
+PlayerInputFrame UInputMan::SamplePlayerInputFrame(int whichPlayer) {
+	RTEAssert(!GetVirtualPlayerInput(whichPlayer), "Tried to sample the real input devices of a player who has virtual input set!");
+
+	PlayerInputFrame frame;
+	for (int element = 0; element < InputElements::INPUT_COUNT; ++element) {
+		if (GetInputElementState(whichPlayer, element, InputState::Held)) {
+			PlayerInputFrame::SetBit(frame.ElementsHeld, element);
+		}
+		if (GetInputElementState(whichPlayer, element, InputState::Pressed)) {
+			PlayerInputFrame::SetBit(frame.ElementsPressed, element);
+		}
+		if (GetInputElementState(whichPlayer, element, InputState::Released)) {
+			PlayerInputFrame::SetBit(frame.ElementsReleased, element);
+		}
+	}
+	for (int button = MouseButtons::MOUSE_LEFT; button < MouseButtons::MAX_MOUSE_BUTTONS; ++button) {
+		uint64_t held = 0;
+		uint64_t pressed = 0;
+		uint64_t released = 0;
+		if (GetMouseButtonState(whichPlayer, button, InputState::Held)) {
+			PlayerInputFrame::SetBit(held, button);
+		}
+		if (GetMouseButtonState(whichPlayer, button, InputState::Pressed)) {
+			PlayerInputFrame::SetBit(pressed, button);
+		}
+		if (GetMouseButtonState(whichPlayer, button, InputState::Released)) {
+			PlayerInputFrame::SetBit(released, button);
+		}
+		frame.MouseButtonsHeld |= static_cast<uint8_t>(held);
+		frame.MouseButtonsPressed |= static_cast<uint8_t>(pressed);
+		frame.MouseButtonsReleased |= static_cast<uint8_t>(released);
+	}
+	frame.Device = static_cast<uint8_t>(m_ControlScheme.at(whichPlayer).GetDevice());
+	frame.DigitalAimSpeed = m_ControlScheme.at(whichPlayer).GetDigitalAimSpeed();
+	frame.MouseWheelChange = MouseWheelMovedByPlayer(whichPlayer);
+	frame.AnalogMove = AnalogMoveValues(whichPlayer);
+	frame.AnalogAim = AnalogAimValues(whichPlayer);
+	frame.MouseMovement = GetMouseMovement(whichPlayer);
+	return frame;
+}
+
+InputDevice UInputMan::GetPlayerInputDevice(int whichPlayer) const {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return static_cast<InputDevice>(virtualInput->Device);
+	}
+	return m_ControlScheme.at(whichPlayer).GetDevice();
+}
+
+float UInputMan::GetPlayerDigitalAimSpeed(int whichPlayer) const {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return virtualInput->DigitalAimSpeed;
+	}
+	return m_ControlScheme.at(whichPlayer).GetDigitalAimSpeed();
+}
+
 Vector UInputMan::AnalogMoveValues(int whichPlayer) {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return virtualInput->AnalogMove;
+	}
 	Vector moveValues(0, 0);
 	InputDevice device = m_ControlScheme.at(whichPlayer).GetDevice();
 	if (device >= InputDevice::DEVICE_GAMEPAD_1) {
@@ -154,6 +213,9 @@ Vector UInputMan::AnalogMoveValues(int whichPlayer) {
 }
 
 Vector UInputMan::AnalogAimValues(int whichPlayer) {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return virtualInput->AnalogAim;
+	}
 	InputDevice device = m_ControlScheme.at(whichPlayer).GetDevice();
 
 	Vector aimValues(0, 0);
@@ -372,6 +434,9 @@ void UInputMan::SetAbsoluteMousePosition(const Vector& pos, int whichPlayer) {
 }
 
 Vector UInputMan::GetMouseMovement(int whichPlayer) const {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return virtualInput->MouseMovement;
+	}
 	if (whichPlayer == Players::NoPlayer || (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB && !m_EnableMultiMouseKeyboard)) {
 		return m_MouseStates.at(0).relativeMotion;
 	} else if (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB) {
@@ -450,6 +515,9 @@ void UInputMan::ClearMouseButtons() {
 }
 
 int UInputMan::MouseWheelMovedByPlayer(int player) const {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(player)) {
+		return virtualInput->MouseWheelChange;
+	}
 	if (player == Players::NoPlayer || player < Players::PlayerOne || player >= Players::MaxPlayerCount || !m_EnableMultiMouseKeyboard) {
 		return m_MouseStates.at(0).wheelChange;
 	}
@@ -655,6 +723,19 @@ bool UInputMan::AnyJoyButtonPress(int whichJoy) const {
 }
 
 bool UInputMan::GetInputElementState(int whichPlayer, int whichElement, InputState whichState) {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		switch (whichState) {
+			case InputState::Held:
+				return PlayerInputFrame::HasBit(virtualInput->ElementsHeld, whichElement);
+			case InputState::Pressed:
+				return PlayerInputFrame::HasBit(virtualInput->ElementsPressed, whichElement);
+			case InputState::Released:
+				return PlayerInputFrame::HasBit(virtualInput->ElementsReleased, whichElement);
+			default:
+				RTEAbort("Undefined InputState value passed in. See InputState enumeration.");
+				return false;
+		}
+	}
 	bool elementState = false;
 	InputDevice device = m_ControlScheme.at(whichPlayer).GetDevice();
 	const InputMapping* element = &(m_ControlScheme.at(whichPlayer).GetInputMappings()->at(whichElement));
@@ -751,6 +832,19 @@ bool UInputMan::GetKeyboardButtonState(SDL_Scancode scancodeToTest, InputState w
 bool UInputMan::GetMouseButtonState(int whichPlayer, int whichButton, InputState whichState, SDL_MouseID mouseID) const {
 	if (whichButton < MouseButtons::MOUSE_LEFT || whichButton >= MouseButtons::MAX_MOUSE_BUTTONS) {
 		return false;
+	}
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		switch (whichState) {
+			case InputState::Held:
+				return PlayerInputFrame::HasBit(virtualInput->MouseButtonsHeld, whichButton);
+			case InputState::Pressed:
+				return PlayerInputFrame::HasBit(virtualInput->MouseButtonsPressed, whichButton);
+			case InputState::Released:
+				return PlayerInputFrame::HasBit(virtualInput->MouseButtonsReleased, whichButton);
+			default:
+				RTEAbort("Undefined InputState value passed in. See InputState enumeration.");
+				return false;
+		}
 	}
 
 	InputDevice playerDevice = InputDevice::DEVICE_COUNT;

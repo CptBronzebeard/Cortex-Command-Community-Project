@@ -419,13 +419,32 @@ void LuaMan::ClearUserModuleCache() {
 	}
 }
 
-void LuaMan::AddLuaScriptCallback(const std::function<void()>& callback) {
+void LuaMan::AddLuaScriptCallback(const std::function<void()>& callback, uint64_t orderKey) {
 	std::scoped_lock lock(m_ScriptCallbacksMutex);
-	m_ScriptCallbacks.emplace_back(callback);
+	m_ScriptCallbacks.emplace_back(orderKey, callback);
+}
+
+uint64_t LuaMan::TakeAsyncCallbackOrderKey(lua_State* luaState) {
+	// The master state comes first, then the threaded states in their order. Anything else, which shouldn't happen, goes last.
+	uint64_t stateOrder = m_ScriptStates.size() + 1;
+	if (luaState == m_MasterScriptState.GetLuaState()) {
+		stateOrder = 0;
+	} else {
+		for (size_t i = 0; i < m_ScriptStates.size(); ++i) {
+			if (luaState == m_ScriptStates[i].GetLuaState()) {
+				stateOrder = i + 1;
+				break;
+			}
+		}
+	}
+
+	std::scoped_lock lock(m_AsyncCallbackCountsMutex);
+	uint32_t countForState = m_AsyncCallbackCounts[luaState]++;
+	return (stateOrder << 32) | countForState;
 }
 
 void LuaMan::ExecuteLuaScriptCallbacks() {
-	std::vector<std::function<void()>> callbacks;
+	std::vector<std::pair<uint64_t, std::function<void()>>> callbacks;
 
 	// Move our functions into the local buffer to clear the existing callbacks and to lock for as little time as possible
 	{
@@ -433,7 +452,10 @@ void LuaMan::ExecuteLuaScriptCallbacks() {
 		callbacks.swap(m_ScriptCallbacks);
 	}
 
-	for (const std::function<void()>& callback: callbacks) {
+	// The threads that added these finished in whatever order they happened to, which mustn't decide the order the callbacks run in.
+	std::sort(callbacks.begin(), callbacks.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+
+	for (const auto& [orderKey, callback]: callbacks) {
 		callback();
 	}
 }

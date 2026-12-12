@@ -685,6 +685,31 @@ void MovableMan::HashState(StateHasher& hasher) const {
 	}
 }
 
+void MovableMan::WriteActorDebugStates(std::ostream& stream, const std::string& prefix, bool includeItemsAndParticles) const {
+	if (includeItemsAndParticles) {
+		for (const std::deque<MovableObject*>* movableObjects: {&m_Items, &m_AddedItems, &m_Particles, &m_AddedParticles}) {
+			for (const MovableObject* movableObject: *movableObjects) {
+				stream << std::format("{} uid={} class={} preset=\"{}\" pos=({:a},{:a}) vel=({:a},{:a}) rot={:a} angvel={:a} delete={}\n",
+				                      prefix, movableObject->GetUniqueID(), movableObject->GetClassName(), movableObject->GetPresetName(), movableObject->GetPos().m_X, movableObject->GetPos().m_Y,
+				                      movableObject->GetVel().m_X, movableObject->GetVel().m_Y, movableObject->GetRotAngle(), movableObject->GetAngularVel(), movableObject->IsSetToDelete());
+			}
+		}
+	}
+	for (const std::deque<Actor*>* actors: {&m_Actors, &m_AddedActors}) {
+		for (Actor* actor: *actors) {
+			const Controller* controller = actor->GetController();
+			std::string controlStates;
+			for (int controlState = 0; controlState < ControlState::CONTROLSTATECOUNT; ++controlState) {
+				controlStates += controller->IsState(static_cast<ControlState>(controlState)) ? '1' : '0';
+			}
+			// Floats are written in hex so that values that differ in the last bit don't print the same.
+			stream << std::format("{} uid={} preset=\"{}\" team={} input={} player={} ai={} status={} health={:a} pos=({:a},{:a}) vel=({:a},{:a}) rot={:a} ctrl={}\n",
+			                      prefix, actor->GetUniqueID(), actor->GetPresetName(), actor->GetTeam(), static_cast<int>(controller->GetInputMode()), controller->GetPlayer(), actor->GetAIMode(),
+			                      actor->GetStatus(), actor->GetHealth(), actor->GetPos().m_X, actor->GetPos().m_Y, actor->GetVel().m_X, actor->GetVel().m_Y, actor->GetRotAngle(), controlStates);
+		}
+	}
+}
+
 bool MovableMan::AddMO(MovableObject* movableObjectToAdd) {
 	if (!movableObjectToAdd) {
 		return false;
@@ -1714,7 +1739,13 @@ void MovableMan::Update() {
 	                                                                         [&](int start, int end) {
 		                                                                         ZoneScopedN("Actors See");
 		                                                                         for (int i = start; i < end; ++i) {
+			                                                                         // This runs on worker threads, in whatever order they get to the actors, alongside whatever else is going on. Taking random numbers from the simulation's generator here
+			                                                                         // would change which numbers the rest of the simulation gets, depending on how the threads got scheduled. So each actor gets numbers of its own, the same every run.
+			                                                                         RandomGenerator seeingRandomGenerator;
+			                                                                         seeingRandomGenerator.Seed(static_cast<uint32_t>(m_Actors[i]->GetUniqueID() * 0x9E3779B97F4A7C15ULL) ^ static_cast<uint32_t>(g_TimerMan.GetSimUpdateCount()));
+			                                                                         SetThreadRandomGenerator(&seeingRandomGenerator);
 			                                                                         m_Actors[i]->CastSeeRays();
+			                                                                         SetThreadRandomGenerator(nullptr);
 		                                                                         }
 	                                                                         });
 
@@ -1809,11 +1840,18 @@ void MovableMan::UpdateControllers() {
 			actor->GetController()->Update();
 		}
 
+		for (Actor* actor: m_Actors) {
+			actor->GetController()->KeepStatesFromBeforeAIUpdate();
+		}
+		Controller::BeginThreadedAIUpdate();
+
 		g_LuaMan.SetThreadLuaStateOverride(&g_LuaMan.GetMasterScriptState());
 		g_LuaMan.GetMasterScriptState().SetRunningAI(true);
 		for (Actor* actor: m_Actors) {
 			if (actor->GetLuaState() == &g_LuaMan.GetMasterScriptState() && actor->GetController()->ShouldUpdateAIThisFrame()) {
+				Controller::SetControllerOfAIOnThisThread(actor->GetController());
 				actor->RunScriptedFunctionInAppropriateScripts("ThreadedUpdateAI", false, true, {}, {}, {});
+				Controller::SetControllerOfAIOnThisThread(nullptr);
 			}
 		}
 		g_LuaMan.GetMasterScriptState().SetRunningAI(false);
@@ -1828,13 +1866,20 @@ void MovableMan::UpdateControllers() {
 			                                                     luaState.SetRunningAI(true);
 			                                                     for (Actor* actor: m_Actors) {
 				                                                     if (actor->GetLuaState() == &luaState && actor->GetController()->ShouldUpdateAIThisFrame()) {
+					                                                     Controller::SetControllerOfAIOnThisThread(actor->GetController());
 					                                                     actor->RunScriptedFunctionInAppropriateScripts("ThreadedUpdateAI", false, true, {}, {}, {});
+					                                                     Controller::SetControllerOfAIOnThisThread(nullptr);
 				                                                     }
 			                                                     }
 			                                                     luaState.SetRunningAI(false);
 			                                                     g_LuaMan.SetThreadLuaStateOverride(nullptr);
 		                                                     })
 		    .wait();
+
+		Controller::EndThreadedAIUpdate();
+		for (Actor* actor: m_Actors) {
+			actor->GetController()->DropStatesFromBeforeAIUpdate();
+		}
 
 		SortAddedMOs();
 
@@ -1964,6 +2009,10 @@ void MovableMan::UpdateDrawMOIDs() {
 			}
 		}
 	}
+}
+
+void MovableMan::CompleteActorsSeeing() {
+	m_ActorsSeeFuture.wait();
 }
 
 void MovableMan::CompleteQueuedMOIDDrawings() {

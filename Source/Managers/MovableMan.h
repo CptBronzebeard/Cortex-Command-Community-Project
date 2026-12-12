@@ -258,6 +258,12 @@ namespace RTE {
 		/// @param hasher The StateHasher to add the state to.
 		void HashState(StateHasher& hasher) const;
 
+		/// Writes the state of every Actor out as one line of text each, for finding out which Actor it is when two runs of the simulation stop matching.
+		/// @param stream The stream to write to.
+		/// @param prefix What to start each line with, such as the sim update and where in it this is.
+		/// @param includeItemsAndParticles Whether to also write the state of every item and particle, which there can be a great many of.
+		void WriteActorDebugStates(std::ostream& stream, const std::string& prefix, bool includeItemsAndParticles) const;
+
 		/// Gets the global setting for how much splash MOPixels should be created
 		/// an MO penetrates the terrain deeply.
 		/// @return A float with the global splash amount setting, form 1.0 to 0.0.
@@ -465,6 +471,9 @@ namespace RTE {
 
 		// Forces MOID drawing to complete (should be done before any physics sim or collision detection etc)
 		void CompleteQueuedMOIDDrawings();
+
+		/// Waits for the Actors' seeing from the end of the last update to be done. Their see rays read the terrain and reveal the unseen layers, so this has to happen before anything in this update changes either, or what they see depends on how the threads were scheduled.
+		void CompleteActorsSeeing();
 
 		/// Draws this MovableMan's current graphical representation to a BITMAP of choice.
 		/// @param pTargetBitmap A pointer to a BITMAP to draw on.

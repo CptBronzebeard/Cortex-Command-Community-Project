@@ -173,7 +173,10 @@ namespace RTE {
 		/// Shows whether the current controller is in a specific state.
 		/// @param controlState What control state to check for.
 		/// @return Whether the controller is in the specified state.
-		bool IsState(ControlState controlState) const { return m_ControlStates[controlState]; };
+		/// While the AI of actors is being updated on several threads, another actor's Controller reads as it was before any AI got to change it this update, since its AI may be changing it on another thread at the same time. See BeginThreadedAIUpdate().
+		/// @param controlState What control state to check for.
+		/// @return Whether the controller is in the specified state.
+		bool IsState(ControlState controlState) const { return (s_ThreadedAIUpdateActive && m_HasStatesFromBeforeAIUpdate && this != s_ControllerOfAIOnThisThread) ? m_StatesFromBeforeAIUpdate[controlState] : m_ControlStates[controlState]; };
 
 		/// Sets one of this controller's states.
 		/// @param controlStat Which state to set.
@@ -304,6 +307,28 @@ namespace RTE {
 		Controller& operator=(const Controller& rhs);
 #pragma endregion
 
+#pragma region Threaded AI Update
+		/// Keeps a copy of this Controller's states as they are before the AI is updated, for the AI of other actors to read while it's being updated on several threads.
+		void KeepStatesFromBeforeAIUpdate() {
+			m_StatesFromBeforeAIUpdate = m_ControlStates;
+			m_HasStatesFromBeforeAIUpdate = true;
+		}
+
+		/// Drops the copy of this Controller's states made by KeepStatesFromBeforeAIUpdate().
+		void DropStatesFromBeforeAIUpdate() { m_HasStatesFromBeforeAIUpdate = false; }
+
+		/// Starts the AI update that happens on several threads. Until EndThreadedAIUpdate(), reading the states of a Controller that kept its states from before the AI update, and isn't the one of the AI being run on this thread, gives those kept states.
+		/// Without this, the AI of a squad member copying its leader's movement, or of an actor checking whether its target is firing, reads a Controller that the other actor's AI is changing on another thread at the same time, and what it gets depends on how the threads happen to be scheduled.
+		static void BeginThreadedAIUpdate() { s_ThreadedAIUpdateActive = true; }
+
+		/// Ends the AI update that happens on several threads, so all Controllers read as they are again.
+		static void EndThreadedAIUpdate() { s_ThreadedAIUpdateActive = false; }
+
+		/// Sets which Controller's AI is being run on this thread, which reads as it is, rather than as it was before the AI update.
+		/// @param controller The Controller whose AI is being run on this thread, or nullptr when none is.
+		static void SetControllerOfAIOnThisThread(const Controller* controller) { s_ControllerOfAIOnThisThread = controller; }
+#pragma endregion
+
 #pragma region Misc
 		/// Overrides this controller, setting it to match another controller. This is useful for multithreading, where the Lua script can use a copied controller in a multi-threaded context, before overriding the controller in a single-threaded context.
 		/// This is exposed to Lua API to be clear, whereas ownership relies on operator overloading is rather temperamental :)
@@ -315,6 +340,11 @@ namespace RTE {
 		static constexpr int m_ReleaseDelay = 250; //!< The delay between releasing a menu button and activating the regular controls, to avoid accidental input.
 
 		std::array<bool, ControlState::CONTROLSTATECOUNT> m_ControlStates; //!< Control states.
+		std::array<bool, ControlState::CONTROLSTATECOUNT> m_StatesFromBeforeAIUpdate{}; //!< The control states as they were before the AI update, for the AI of other actors to read during it.
+		bool m_HasStatesFromBeforeAIUpdate = false; //!< Whether m_StatesFromBeforeAIUpdate was kept for the current AI update.
+
+		static bool s_ThreadedAIUpdateActive; //!< Whether the AI update that happens on several threads is going on.
+		static thread_local const Controller* s_ControllerOfAIOnThisThread; //!< The Controller whose AI is being run on this thread, if any.
 		bool m_Disabled; //!< Quick and easy disable to prevent updates from being made.
 
 		InputMode m_InputMode; //!< The current controller input mode, like AI, player etc.

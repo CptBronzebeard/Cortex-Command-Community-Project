@@ -753,7 +753,7 @@ void BuyMenuGUI::Update() {
 		Vector position, occlusion;
 
 		float toGo = -std::floor((float)m_pParentBox->GetXPos());
-		float goProgress = m_MenuSpeed * m_MenuTimer.GetElapsedRealTimeS();
+		float goProgress = m_MenuSpeed * m_MenuTimer.GetElapsedSimTimeS();
 		if (goProgress > 1.0)
 			goProgress = 1.0;
 		position.m_X = m_pParentBox->GetXPos() + std::ceil(toGo * goProgress);
@@ -779,7 +779,7 @@ void BuyMenuGUI::Update() {
 	// Animate the menu out of view
 	else if (m_MenuEnabled == DISABLING) {
 		float toGo = -std::ceil(((float)m_pParentBox->GetWidth() + (float)m_pParentBox->GetXPos()));
-		float goProgress = m_MenuSpeed * m_MenuTimer.GetElapsedRealTimeS();
+		float goProgress = m_MenuSpeed * m_MenuTimer.GetElapsedSimTimeS();
 		if (goProgress > 1.0)
 			goProgress = 1.0;
 		m_pParentBox->SetPositionAbs(m_pParentBox->GetXPos() + std::floor(toGo * goProgress), 0);
@@ -876,9 +876,9 @@ void BuyMenuGUI::Update() {
 	}
 
 	// Check if any direction has been held for the starting amount of time to get into repeat mode
-	if (m_RepeatStartTimer.IsPastRealMS(350)) {
+	if (m_RepeatStartTimer.IsPastSimMS(350)) {
 		// Check for the repeat interval
-		if (m_RepeatTimer.IsPastRealMS(125)) {
+		if (m_RepeatTimer.IsPastSimMS(125)) {
 			if (m_pController->IsState(MOVE_RIGHT)) {
 				pressRight = true;
 			} else if (m_pController->IsState(MOVE_LEFT)) {

@@ -53,6 +53,7 @@
 #include "MusicMan.h"
 #include "System.h"
 #include "DeterminismChecker.h"
+#include "InputReplay.h"
 
 #include "RenderTarget.h"
 #include "tracy/Tracy.hpp"
@@ -171,6 +172,10 @@ void DestroyManagers() {
 /// <param name="argCount">Argument count.</param>
 /// <param name="argValue">Argument values.</param>
 void HandleEarlyMainArgs(int argCount, char** argValue) {
+	std::string replayToRecord;
+	std::string replayToPlay;
+	std::optional<uint32_t> fuzzInputSeed;
+
 	// Skip the first argument because it's always the executable path/name
 	for (int i = 1; i < argCount; ++i) {
 		std::string currentArg = argValue[i];
@@ -184,7 +189,26 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 			DeterminismChecker::StartVerifying(argValue[++i]);
 		} else if (!lastArg && currentArg == "-seed") {
 			SetRNGSeedOffset(static_cast<uint32_t>(std::atoll(argValue[++i])));
+		} else if (!lastArg && currentArg == "-replay-record") {
+			replayToRecord = argValue[++i];
+		} else if (!lastArg && currentArg == "-replay-play") {
+			replayToPlay = argValue[++i];
+		} else if (!lastArg && currentArg == "-replay-fuzz-input") {
+			fuzzInputSeed = static_cast<uint32_t>(std::atoll(argValue[++i]));
 		}
+	}
+
+	if (!replayToRecord.empty() && !replayToPlay.empty()) {
+		RTEError::ShowMessageBox("Can't record a replay and play one back at the same time!");
+		std::exit(EXIT_FAILURE);
+	}
+	if (!replayToRecord.empty()) {
+		InputReplay::StartRecording(replayToRecord, InputReplay::GetScenarioArguments(argCount, argValue));
+		if (fuzzInputSeed) {
+			InputReplay::SetFuzzInputSeed(*fuzzInputSeed);
+		}
+	} else if (!replayToPlay.empty()) {
+		InputReplay::StartPlaying(replayToPlay, InputReplay::GetScenarioArguments(argCount, argValue));
 	}
 }
 
@@ -343,6 +367,42 @@ void RunMenuLoop() {
 /// <summary>
 /// Game simulation loop.
 /// </summary>
+/// Prints a line of frame pacing stats to stderr once a second, when the CCCP_LOG_FRAMETIMES environment variable is set. For diagnosing frame rate problems.
+/// @param updateTime How long the update part of this game loop iteration took, in microseconds.
+/// @param drawTime How long the draw part of this game loop iteration took, in microseconds.
+void LogFrameTimes(long long updateTime, long long drawTime) {
+	static const bool logFrameTimes = std::getenv("CCCP_LOG_FRAMETIMES") != nullptr;
+	if (!logFrameTimes) {
+		return;
+	}
+
+	static long long windowStart = g_TimerMan.GetAbsoluteTime();
+	static long long windowStartSimUpdate = g_TimerMan.GetSimUpdateCount();
+	static int frames = 0;
+	static long long updateTotal = 0;
+	static long long drawTotal = 0;
+	static long long worstFrame = 0;
+
+	++frames;
+	updateTotal += updateTime;
+	drawTotal += drawTime;
+	worstFrame = std::max(worstFrame, updateTime + drawTime);
+
+	long long now = g_TimerMan.GetAbsoluteTime();
+	if (now - windowStart >= 1000000) {
+		std::fprintf(stderr, "FRAMETIMES fps=%d sim_ups=%lld avg_update_ms=%.2f avg_draw_ms=%.2f worst_frame_ms=%.2f actors=%ld particles=%ld\n",
+		             frames, g_TimerMan.GetSimUpdateCount() - windowStartSimUpdate,
+		             updateTotal / 1000.0 / frames, drawTotal / 1000.0 / frames, worstFrame / 1000.0,
+		             g_MovableMan.GetActorCount(), g_MovableMan.GetParticleCount());
+		windowStart = now;
+		windowStartSimUpdate = g_TimerMan.GetSimUpdateCount();
+		frames = 0;
+		updateTotal = 0;
+		drawTotal = 0;
+		worstFrame = 0;
+	}
+}
+
 void RunGameLoop() {
 	if (System::IsSetToQuit()) {
 		return;
@@ -394,10 +454,13 @@ void RunGameLoop() {
 			g_LuaMan.Update();
 
 			g_UInputMan.Update();
+			// After the input devices are updated, and before anything in the sim reads them.
+			InputReplay::BeginSimUpdate();
 
 			g_FrameMan.Update();
 
 			g_MovableMan.CompleteQueuedMOIDDrawings();
+			g_MovableMan.CompleteActorsSeeing();
 
 			g_ConsoleMan.Update();
 			g_ActivityMan.Update();
@@ -420,6 +483,7 @@ void RunGameLoop() {
 			g_PresetMan.ClearReloadEntityPresetCalledThisUpdate();
 
 			g_PerformanceMan.StopPerformanceMeasurement(PerformanceMan::SimTotal);
+			InputReplay::EndSimUpdate();
 			g_UInputMan.EndFrame();
 
 			if (s_SimUpdatesToQuitAfter >= 0 && g_TimerMan.GetSimUpdateCount() >= s_SimUpdatesToQuitAfter) {
@@ -465,6 +529,7 @@ void RunGameLoop() {
 
 		drawTotalTime = g_TimerMan.GetAbsoluteTime() - drawStartTime;
 		g_PerformanceMan.UpdateMSPF(updateTotalTime, drawTotalTime);
+		LogFrameTimes(updateTotalTime, drawTotalTime);
 	}
 }
 
@@ -542,6 +607,7 @@ int main(int argc, char** argv) {
 	g_ThreadMan.GetPriorityThreadPool().wait_for_tasks();
 	g_ThreadMan.GetBackgroundThreadPool().wait_for_tasks();
 
+	InputReplay::Stop();
 	DeterminismChecker::Stop();
 
 	DestroyManagers();
@@ -549,7 +615,7 @@ int main(int argc, char** argv) {
 	allegro_exit();
 	SDL_Quit();
 
-	return DeterminismChecker::HasDiverged() ? EXIT_FAILURE : EXIT_SUCCESS;
+	return (DeterminismChecker::HasDiverged() || InputReplay::HasFailed()) ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 #ifdef _WIN32

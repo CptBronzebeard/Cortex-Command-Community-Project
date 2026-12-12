@@ -367,8 +367,15 @@ namespace RTE {
 		void ClearUserModuleCache();
 
 		/// Adds a function to be called prior to executing lua scripts. This is used to callback into lua from other threads safely.
+		/// The callbacks are called in the order of their keys, rather than the order other threads happened to add them in, so that the simulation plays out the same every time.
 		/// @param callback The callback function that will be executed.
-		void AddLuaScriptCallback(const std::function<void()>& callback);
+		/// @param orderKey What to order the callback by. See TakeAsyncCallbackOrderKey().
+		void AddLuaScriptCallback(const std::function<void()>& callback, uint64_t orderKey);
+
+		/// Makes a key for ordering an async callback that a Lua state asks for. It's made of which Lua state it is and how many it asked for before, which are the same every time the simulation plays out, as each Lua state runs its scripts one after another in the same order.
+		/// @param luaState The main thread of the Lua state asking for the callback.
+		/// @return The key, unique among all the callbacks asked for. The lower 32 bits are unique among those asked for by the same Lua state.
+		uint64_t TakeAsyncCallbackOrderKey(lua_State* luaState);
 
 		/// Executes and clears all pending script callbacks.
 		void ExecuteLuaScriptCallbacks();
@@ -487,7 +494,9 @@ namespace RTE {
 		LuaStateWrapper m_MasterScriptState;
 		LuaStatesArray m_ScriptStates;
 
-		std::vector<std::function<void()>> m_ScriptCallbacks; //!< A list of callback functions we'll trigger before processing lua scripts. This allows other threads (i.e pathing requests) to safely trigger callbacks in lua
+		std::vector<std::pair<uint64_t, std::function<void()>>> m_ScriptCallbacks; //!< A list of callback functions we'll trigger before processing lua scripts, with the keys to order them by. This allows other threads (i.e pathing requests) to safely trigger callbacks in lua
+		std::unordered_map<lua_State*, uint32_t> m_AsyncCallbackCounts; //!< How many async callbacks each Lua state has asked for so far, for ordering them.
+		std::mutex m_AsyncCallbackCountsMutex; //!< Mutex for m_AsyncCallbackCounts, since the Lua states ask for callbacks from several threads at once.
 		std::mutex m_ScriptCallbacksMutex; //!< Mutex to ensure multiple threads aren't modifying the script callback vector at the same time.
 
 		int m_LastAssignedLuaState = 0;

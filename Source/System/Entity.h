@@ -39,7 +39,9 @@ namespace RTE {
 /// This function is passed into the constructor of this Entity's static ClassInfo's constructor, so that it can instantiate MovableObjects.
 /// @return A pointer to the newly dynamically allocated Entity. Ownership is transferred as well.
 #define EntityAllocation(TYPE) \
-	static void* operator new(size_t size) { return TYPE::m_sClass.GetPoolMemory(); } \
+	/* Pooled memory still holds whatever the last instance left in it, and which instance's memory gets reused can depend on how threads were scheduled. */ \
+	/* Zeroing it means a member that's read before it's set reads the same every run, instead of making the simulation play out differently. */ \
+	static void* operator new(size_t size) { return std::memset(TYPE::m_sClass.GetPoolMemory(), 0, sizeof(TYPE)); } \
 	static void operator delete(void* instance) { TYPE::m_sClass.ReturnPoolMemory(instance); } \
 	static void* operator new(size_t size, void* p) throw() { return p; } \
 	static void operator delete(void*, void*) throw() {} \

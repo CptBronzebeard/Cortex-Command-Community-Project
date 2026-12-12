@@ -299,6 +299,28 @@ namespace RTE {
 	};
 #pragma endregion
 
+#pragma region Timer Lua Adapters
+	/// The real time parts of the Timer Lua API. While the simulation has to be deterministic (see SimulationMustBeDeterministic()), these use sim time instead, since real time passes differently every time the simulation is run, and scripts deciding things by it would make it play out differently.
+	struct LuaAdaptersTimer {
+		static double GetStartRealTimeMS(const Timer* luaSelfObject);
+		static void SetStartRealTimeMS(Timer* luaSelfObject, double newStartTime);
+		static double GetElapsedRealTimeS(const Timer* luaSelfObject);
+		static void SetElapsedRealTimeS(Timer* luaSelfObject, double newElapsedTime);
+		static double GetElapsedRealTimeMS(const Timer* luaSelfObject);
+		static void SetElapsedRealTimeMS(Timer* luaSelfObject, double newElapsedTime);
+		static double GetRealTimeLimitProgress(const Timer* luaSelfObject);
+		static void SetRealTimeLimitProgress(Timer* luaSelfObject, double progress);
+		static void SetRealTimeLimitMS(Timer* luaSelfObject, double newTimeLimit);
+		static void SetRealTimeLimitS(Timer* luaSelfObject, double newTimeLimit);
+		static bool IsPastRealTimeLimit(const Timer* luaSelfObject);
+		static double LeftTillRealTimeLimitMS(Timer* luaSelfObject);
+		static double LeftTillRealTimeLimitS(Timer* luaSelfObject);
+		static double LeftTillRealMS(Timer* luaSelfObject, double when);
+		static bool IsPastRealMS(Timer* luaSelfObject, double limit);
+		static bool AlternateReal(const Timer* luaSelfObject, int period);
+	};
+#pragma endregion
+
 #pragma region Scene Lua Adapters
 	struct LuaAdaptersScene {
 		static int CalculatePath1(Scene* luaSelfObject, const Vector& start, const Vector& end, float jumpHeight, float digStrength) {

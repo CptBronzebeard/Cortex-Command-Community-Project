@@ -1,0 +1,69 @@
+#include "PlayerInputFrame.h"
+
+#include "DeterminismChecker.h"
+
+using namespace RTE;
+
+namespace {
+	template <typename ValueType>
+	void WriteValue(std::ostream& stream, const ValueType& value) {
+		stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
+	}
+
+	template <typename ValueType>
+	void ReadValue(std::istream& stream, ValueType& value) {
+		stream.read(reinterpret_cast<char*>(&value), sizeof(value));
+	}
+} // namespace
+
+void PlayerInputFrame::AddToHash(StateHasher& hasher) const {
+	hasher.Add(ElementsHeld);
+	hasher.Add(ElementsPressed);
+	hasher.Add(ElementsReleased);
+	hasher.Add(MouseButtonsHeld);
+	hasher.Add(MouseButtonsPressed);
+	hasher.Add(MouseButtonsReleased);
+	hasher.Add(Device);
+	hasher.Add(MouseWheelChange);
+	hasher.Add(DigitalAimSpeed);
+	hasher.Add(AnalogMove);
+	hasher.Add(AnalogAim);
+	hasher.Add(MouseMovement);
+}
+
+void PlayerInputFrame::Write(std::ostream& stream) const {
+	WriteValue(stream, ElementsHeld);
+	WriteValue(stream, ElementsPressed);
+	WriteValue(stream, ElementsReleased);
+	WriteValue(stream, MouseButtonsHeld);
+	WriteValue(stream, MouseButtonsPressed);
+	WriteValue(stream, MouseButtonsReleased);
+	WriteValue(stream, Device);
+	WriteValue(stream, MouseWheelChange);
+	WriteValue(stream, DigitalAimSpeed);
+	WriteValue(stream, AnalogMove.m_X);
+	WriteValue(stream, AnalogMove.m_Y);
+	WriteValue(stream, AnalogAim.m_X);
+	WriteValue(stream, AnalogAim.m_Y);
+	WriteValue(stream, MouseMovement.m_X);
+	WriteValue(stream, MouseMovement.m_Y);
+}
+
+bool PlayerInputFrame::Read(std::istream& stream) {
+	ReadValue(stream, ElementsHeld);
+	ReadValue(stream, ElementsPressed);
+	ReadValue(stream, ElementsReleased);
+	ReadValue(stream, MouseButtonsHeld);
+	ReadValue(stream, MouseButtonsPressed);
+	ReadValue(stream, MouseButtonsReleased);
+	ReadValue(stream, Device);
+	ReadValue(stream, MouseWheelChange);
+	ReadValue(stream, DigitalAimSpeed);
+	ReadValue(stream, AnalogMove.m_X);
+	ReadValue(stream, AnalogMove.m_Y);
+	ReadValue(stream, AnalogAim.m_X);
+	ReadValue(stream, AnalogAim.m_Y);
+	ReadValue(stream, MouseMovement.m_X);
+	ReadValue(stream, MouseMovement.m_Y);
+	return static_cast<bool>(stream);
+}

@@ -91,6 +91,12 @@
     <ClInclude Include="Source\System\DeterminismChecker.h">
       <Filter>System</Filter>
     </ClInclude>
+    <ClInclude Include="Source\System\InputReplay.h">
+      <Filter>System</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\System\PlayerInputFrame.h">
+      <Filter>System</Filter>
+    </ClInclude>
     <ClInclude Include="Source\System\System.h">
       <Filter>System</Filter>
     </ClInclude>
@@ -686,6 +692,12 @@
       <Filter>System</Filter>
     </ClCompile>
     <ClCompile Include="Source\System\DeterminismChecker.cpp">
+      <Filter>System</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\System\InputReplay.cpp">
+      <Filter>System</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\System\PlayerInputFrame.cpp">
       <Filter>System</Filter>
     </ClCompile>
     <ClCompile Include="Source\System\System.cpp">

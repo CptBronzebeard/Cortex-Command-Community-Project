@@ -105,6 +105,7 @@ namespace RTE {
 		static bool s_Diverged; //!< Whether a checkpoint that didn't match the trace being verified against was found.
 		static std::string s_TraceFilePath; //!< The path of the trace file being recorded to or verified against.
 		static std::fstream s_TraceFile; //!< The trace file being recorded to or verified against.
+		static std::ofstream s_ActorDumpFile; //!< If the CCCP_DETERMINISM_ACTOR_DUMP environment variable names a file, the state of every Actor gets written to it at every checkpoint of the simulation state, for finding out which one a divergence started at.
 		static std::thread::id s_MainThreadID; //!< The thread that checkpoints are allowed to be made from.
 
 		/// Opens the trace file, and quits the program if that fails.

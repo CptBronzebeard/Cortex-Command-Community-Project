@@ -69,7 +69,7 @@ void InventoryMenuGUI::Clear() {
 
 	m_EnabledState = EnabledState::Disabled;
 	m_EnableDisableAnimationTimer.Reset();
-	m_EnableDisableAnimationTimer.SetRealTimeLimitMS(100);
+	m_EnableDisableAnimationTimer.SetSimTimeLimitMS(100);
 
 	m_InventoryActorIsHuman = false;
 	m_InventoryActorEquippedItems.clear();
@@ -82,7 +82,7 @@ void InventoryMenuGUI::Clear() {
 
 	m_CarouselAnimationDirection = CarouselAnimationDirection::None;
 	m_CarouselAnimationTimer.Reset();
-	m_CarouselAnimationTimer.SetRealTimeLimitMS(200);
+	m_CarouselAnimationTimer.SetSimTimeLimitMS(200);
 	for (std::unique_ptr<CarouselItemBox>& carouselItemBox: m_CarouselItemBoxes) {
 		carouselItemBox = nullptr;
 	}
@@ -339,9 +339,9 @@ void InventoryMenuGUI::SetSelectedItem(GUIButton* selectedItemButton, MovableObj
 void InventoryMenuGUI::Update() {
 	if (IsEnabled() && (!m_MenuController || !m_InventoryActor || !g_MovableMan.ValidMO(m_InventoryActor))) {
 		SetEnabled(false);
-		m_EnableDisableAnimationTimer.SetElapsedRealTimeMS(m_EnableDisableAnimationTimer.GetRealTimeLimitMS());
+		m_EnableDisableAnimationTimer.SetElapsedSimTimeMS(m_EnableDisableAnimationTimer.GetSimTimeLimitMS());
 	}
-	if (IsEnablingOrDisabling() && m_EnableDisableAnimationTimer.IsPastRealTimeLimit()) {
+	if (IsEnablingOrDisabling() && m_EnableDisableAnimationTimer.IsPastSimTimeLimit()) {
 		m_EnabledState = (m_EnabledState == EnabledState::Enabling) ? EnabledState::Enabled : EnabledState::Disabled;
 		// Note gui size setting is handled here rather than in Full Mode updating so it can be made to only happen once when things are fully enabled, instead of setting over-and-over and potentially triggering extra redrawing.
 		if (m_EnabledState == EnabledState::Enabled && m_MenuMode != MenuMode::Carousel) {
@@ -458,7 +458,7 @@ void InventoryMenuGUI::UpdateCarouselMode() {
 			m_CarouselExitingItemBox->Item = m_CarouselItemBoxes[0]->Item;
 		}
 
-		if (m_CarouselAnimationDirection != CarouselAnimationDirection::None && m_CarouselAnimationTimer.IsPastRealTimeLimit()) {
+		if (m_CarouselAnimationDirection != CarouselAnimationDirection::None && m_CarouselAnimationTimer.IsPastSimTimeLimit()) {
 			m_CarouselAnimationDirection = CarouselAnimationDirection::None;
 			m_CarouselExitingItemBox->Item = nullptr;
 		}
@@ -469,7 +469,7 @@ void InventoryMenuGUI::UpdateCarouselMode() {
 void InventoryMenuGUI::UpdateCarouselItemBoxSizesAndPositions() {
 	float halfMassFontHeight = static_cast<float>(m_SmallFont->GetFontHeight() / 2);
 	int carouselIndex = 0;
-	float carouselAnimationProgress = static_cast<float>(m_CarouselAnimationTimer.GetRealTimeLimitProgress());
+	float carouselAnimationProgress = static_cast<float>(m_CarouselAnimationTimer.GetSimTimeLimitProgress());
 	float directionalAnimationProgress = carouselAnimationProgress * static_cast<float>(m_CarouselAnimationDirection);
 	float currentBoxHorizontalOffset = (directionalAnimationProgress <= 0 ? directionalAnimationProgress : -(1.0F - directionalAnimationProgress)) * m_CarouselExitingItemBox->FullSize.GetX();
 
@@ -987,7 +987,7 @@ Directions InventoryMenuGUI::GetNonMouseButtonControllerMovement() {
 		m_GUIRepeatStartTimer.Reset();
 		m_GUIRepeatTimer.Reset();
 	}
-	if (m_GUIRepeatStartTimer.IsPastRealMS(200) && m_GUIRepeatTimer.IsPastRealMS(70)) {
+	if (m_GUIRepeatStartTimer.IsPastSimMS(200) && m_GUIRepeatTimer.IsPastSimMS(70)) {
 		if (m_MenuController->IsState(ControlState::MOVE_UP)) {
 			pressUp = true;
 		} else if (m_MenuController->IsState(ControlState::MOVE_DOWN)) {
@@ -1316,7 +1316,7 @@ void InventoryMenuGUI::DrawCarouselMode(BITMAP* targetBitmap, const Vector& draw
 	clear_to_color(m_CarouselBitmap.get(), g_MaskColor);
 	clear_to_color(m_CarouselBGBitmap.get(), g_MaskColor);
 	AllegroBitmap carouselAllegroBitmap(m_CarouselBitmap.get());
-	float enableDisableProgress = static_cast<float>(m_EnableDisableAnimationTimer.GetRealTimeLimitProgress());
+	float enableDisableProgress = static_cast<float>(m_EnableDisableAnimationTimer.GetSimTimeLimitProgress());
 
 	for (const std::unique_ptr<CarouselItemBox>& carouselItemBox: m_CarouselItemBoxes) {
 		if ((carouselItemBox->Item && carouselItemBox->Item->GetUniqueID() != 0) || (carouselItemBox->IsForEquippedItems && !m_InventoryActorEquippedItems.empty())) {
@@ -1428,7 +1428,7 @@ void InventoryMenuGUI::DrawFullMode(BITMAP* targetBitmap, const Vector& drawPos)
 	m_GUITopLevelBox->SetPositionAbs(drawPos.GetFloorIntX(), drawPos.GetFloorIntY());
 
 	if (IsEnablingOrDisabling()) {
-		float enableDisableProgress = static_cast<float>(m_EnableDisableAnimationTimer.GetRealTimeLimitProgress());
+		float enableDisableProgress = static_cast<float>(m_EnableDisableAnimationTimer.GetSimTimeLimitProgress());
 		if (m_EnabledState == EnabledState::Disabling) {
 			enableDisableProgress = 1.0F - enableDisableProgress;
 		}

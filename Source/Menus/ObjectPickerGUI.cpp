@@ -464,7 +464,7 @@ bool ObjectPickerGUI::HandleInput() {
 			m_RepeatStartTimer.Reset();
 			m_RepeatTimer.Reset();
 		}
-		if (m_RepeatStartTimer.IsPastRealMS(200) && m_RepeatTimer.IsPastRealMS(70)) {
+		if (m_RepeatStartTimer.IsPastSimMS(200) && m_RepeatTimer.IsPastSimMS(70)) {
 			if (m_Controller->IsState(ControlState::MOVE_UP)) {
 				pressUp = true;
 			} else if (m_Controller->IsState(ControlState::MOVE_DOWN)) {

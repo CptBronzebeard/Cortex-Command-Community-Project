@@ -3,6 +3,7 @@
 #include "LuaAdapterDefinitions.h"
 #include "LuaObjectWrapper.h"
 #include "LuaMan.h"
+#include "SimDeterminism.h"
 
 #include "lj_obj.h"
 
@@ -312,6 +313,70 @@ static void CallAsyncPathCallbackFunction(lua_State* luaState, const char* funct
 	lua_pop(luaState, 1);
 }
 
+double LuaAdaptersTimer::GetStartRealTimeMS(const Timer* luaSelfObject) {
+	return static_cast<double>(SimulationMustBeDeterministic() ? luaSelfObject->GetStartSimTimeMS() : luaSelfObject->GetStartRealTimeMS());
+}
+
+void LuaAdaptersTimer::SetStartRealTimeMS(Timer* luaSelfObject, double newStartTime) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetStartSimTimeMS(static_cast<int64_t>(newStartTime)) : luaSelfObject->SetStartRealTimeMS(static_cast<int64_t>(newStartTime));
+}
+
+double LuaAdaptersTimer::GetElapsedRealTimeS(const Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->GetElapsedSimTimeS() : luaSelfObject->GetElapsedRealTimeS();
+}
+
+void LuaAdaptersTimer::SetElapsedRealTimeS(Timer* luaSelfObject, double newElapsedTime) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetElapsedSimTimeS(newElapsedTime) : luaSelfObject->SetElapsedRealTimeS(newElapsedTime);
+}
+
+double LuaAdaptersTimer::GetElapsedRealTimeMS(const Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->GetElapsedSimTimeMS() : luaSelfObject->GetElapsedRealTimeMS();
+}
+
+void LuaAdaptersTimer::SetElapsedRealTimeMS(Timer* luaSelfObject, double newElapsedTime) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetElapsedSimTimeMS(newElapsedTime) : luaSelfObject->SetElapsedRealTimeMS(newElapsedTime);
+}
+
+double LuaAdaptersTimer::GetRealTimeLimitProgress(const Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->GetSimTimeLimitProgress() : luaSelfObject->GetRealTimeLimitProgress();
+}
+
+void LuaAdaptersTimer::SetRealTimeLimitProgress(Timer* luaSelfObject, double progress) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetSimTimeLimitProgress(progress) : luaSelfObject->SetRealTimeLimitProgress(progress);
+}
+
+void LuaAdaptersTimer::SetRealTimeLimitMS(Timer* luaSelfObject, double newTimeLimit) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetSimTimeLimitMS(newTimeLimit) : luaSelfObject->SetRealTimeLimitMS(newTimeLimit);
+}
+
+void LuaAdaptersTimer::SetRealTimeLimitS(Timer* luaSelfObject, double newTimeLimit) {
+	SimulationMustBeDeterministic() ? luaSelfObject->SetSimTimeLimitS(newTimeLimit) : luaSelfObject->SetRealTimeLimitS(newTimeLimit);
+}
+
+bool LuaAdaptersTimer::IsPastRealTimeLimit(const Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->IsPastSimTimeLimit() : luaSelfObject->IsPastRealTimeLimit();
+}
+
+double LuaAdaptersTimer::LeftTillRealTimeLimitMS(Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->LeftTillSimTimeLimitMS() : luaSelfObject->LeftTillRealTimeLimitMS();
+}
+
+double LuaAdaptersTimer::LeftTillRealTimeLimitS(Timer* luaSelfObject) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->LeftTillSimTimeLimitS() : luaSelfObject->LeftTillRealTimeLimitS();
+}
+
+double LuaAdaptersTimer::LeftTillRealMS(Timer* luaSelfObject, double when) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->LeftTillSimMS(when) : static_cast<double>(luaSelfObject->LeftTillRealMS(static_cast<int64_t>(when)));
+}
+
+bool LuaAdaptersTimer::IsPastRealMS(Timer* luaSelfObject, double limit) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->IsPastSimMS(limit) : luaSelfObject->IsPastRealMS(static_cast<long>(limit));
+}
+
+bool LuaAdaptersTimer::AlternateReal(const Timer* luaSelfObject, int period) {
+	return SimulationMustBeDeterministic() ? luaSelfObject->AlternateSim(period) : luaSelfObject->AlternateReal(period);
+}
+
 void LuaAdaptersScene::CalculatePathAsync(Scene* luaSelfObject, const luabridge::LuaRef& callback, const Vector& start, const Vector& end, float jumpHeight, float digStrength, Activity::Teams team) {
 	team = std::clamp(team, Activity::Teams::NoTeam, Activity::Teams::TeamFour);
 
@@ -319,18 +384,19 @@ void LuaAdaptersScene::CalculatePathAsync(Scene* luaSelfObject, const luabridge:
 	// As such, we need to store this function somewhere safely within our Lua state for us to access later when we need it
 	lua_State* luaState = mainthread(G(callback.state())); // Get the main thread for the state, in case we're a temp lua thread
 
-	static std::atomic<int> currentCallbackId{0};
-	int thisCallbackId = currentCallbackId.fetch_add(1, std::memory_order_relaxed);
+	// The ID only has to be unique within this Lua state, where the callback is kept. Taking it from the Lua state's own count keeps it, and the order the callbacks run in, the same however the threads asking for paths get scheduled.
+	uint64_t orderKey = g_LuaMan.TakeAsyncCallbackOrderKey(luaState);
+	int thisCallbackId = static_cast<int>(orderKey & 0x7FFFFFFF);
 	if (callback.isValid() && callback.isFunction()) {
 		CallAsyncPathCallbackFunction(luaState, "_AddAsyncPathCallback", thisCallbackId, callback, callback.state());
 	}
 
-	auto callLuaCallback = [luaState, thisCallbackId](std::shared_ptr<volatile PathRequest> pathRequestVol) {
+	auto callLuaCallback = [luaState, thisCallbackId, orderKey](std::shared_ptr<volatile PathRequest> pathRequestVol) {
 		// This callback is called from the async pathing thread, so we need to further delay this logic into the main thread (via AddLuaScriptCallback)
 		g_LuaMan.AddLuaScriptCallback([luaState, thisCallbackId, pathRequestVol]() {
 			PathRequest pathRequest = const_cast<PathRequest&>(*pathRequestVol); // Copy it out of the volatile shared state, so it can be pushed to Lua.
 			CallAsyncPathCallbackFunction(luaState, "_TriggerAsyncPathCallback", thisCallbackId, pathRequest, nullptr);
-		});
+		}, orderKey);
 	};
 
 	luaSelfObject->CalculatePathAsync(start, end, jumpHeight, digStrength, team, callLuaCallback);

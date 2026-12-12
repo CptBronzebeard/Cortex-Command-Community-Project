@@ -10,6 +10,9 @@
 
 using namespace RTE;
 
+bool Controller::s_ThreadedAIUpdateActive = false;
+thread_local const Controller* Controller::s_ControllerOfAIOnThisThread = nullptr;
+
 void Controller::Clear() {
 	m_ControlStates.fill(false);
 	m_AnalogMove.Reset();
@@ -81,14 +84,14 @@ bool Controller::RelativeCursorMovement(Vector& cursorPos, float moveScale) cons
 		// See if there's other analog input, only if the mouse isn't active (or the cursor will float if mouse is used!)
 	} else if (GetAnalogCursor().GetLargest() > 0.1F && !IsMouseControlled()) {
 		// See how much to accelerate the joystick input based on how long the stick has been pushed around
-		float acceleration = static_cast<float>(0.5 + std::min(m_JoyAccelTimer.GetElapsedRealTimeS(), 0.5) * 6);
+		float acceleration = static_cast<float>(0.5 + std::min(m_JoyAccelTimer.GetElapsedSimTimeS(), 0.5) * 6);
 		cursorPos += GetAnalogCursor() * 10 * moveScale * acceleration;
 		altered = true;
 
 		// Digital movement
 	} else {
 		// See how much to accelerate the keyboard input based on how long any key has been pressed
-		float acceleration = static_cast<float>(0.25 + std::min(m_KeyAccelTimer.GetElapsedRealTimeS(), 0.75) * 6);
+		float acceleration = static_cast<float>(0.25 + std::min(m_KeyAccelTimer.GetElapsedSimTimeS(), 0.75) * 6);
 
 		if (IsState(ControlState::HOLD_LEFT)) {
 			cursorPos.m_X -= 10 * moveScale * acceleration;
@@ -111,21 +114,21 @@ bool Controller::RelativeCursorMovement(Vector& cursorPos, float moveScale) cons
 }
 
 float Controller::GetDigitalAimSpeed() const {
-	return m_Player != Players::NoPlayer ? g_UInputMan.GetControlScheme(m_Player)->GetDigitalAimSpeed() : 1.0F;
+	return m_Player != Players::NoPlayer ? g_UInputMan.GetPlayerDigitalAimSpeed(m_Player) : 1.0F;
 }
 
 bool Controller::IsMouseControlled() const {
-	return m_Player != Players::NoPlayer && g_UInputMan.GetControlScheme(m_Player)->GetDevice() == InputDevice::DEVICE_MOUSE_KEYB;
+	return m_Player != Players::NoPlayer && g_UInputMan.GetPlayerInputDevice(m_Player) == InputDevice::DEVICE_MOUSE_KEYB;
 }
 
 bool Controller::IsKeyboardOnlyControlled() const {
-	return m_Player != Players::NoPlayer && g_UInputMan.GetControlScheme(m_Player)->GetDevice() == InputDevice::DEVICE_KEYB_ONLY;
+	return m_Player != Players::NoPlayer && g_UInputMan.GetPlayerInputDevice(m_Player) == InputDevice::DEVICE_KEYB_ONLY;
 }
 
 bool Controller::IsGamepadControlled() const {
 	bool isGamepadControlled = false;
 	if (m_Player != Players::NoPlayer) {
-		InputDevice inputDevice = g_UInputMan.GetControlScheme(m_Player)->GetDevice();
+		InputDevice inputDevice = g_UInputMan.GetPlayerInputDevice(m_Player);
 		if (inputDevice >= InputDevice::DEVICE_GAMEPAD_1 && inputDevice <= InputDevice::DEVICE_GAMEPAD_4) {
 			isGamepadControlled = true;
 		}
@@ -186,7 +189,11 @@ void Controller::GetInputFromPlayer() {
 	std::array<bool, ControlState::CONTROLSTATECOUNT> lastControlStates = m_ControlStates;
 	ResetCommandState();
 
-	if ((g_ConsoleMan.IsEnabled() && !g_ConsoleMan.IsReadOnly()) || m_Player < 0) {
+	if (m_Player < 0) {
+		return;
+	}
+	// The console being open is this machine's own state. Virtual input already had that taken into account when it was made, and has to be read the same way everywhere.
+	if (!g_UInputMan.GetVirtualPlayerInput(m_Player) && g_ConsoleMan.IsEnabled() && !g_ConsoleMan.IsReadOnly()) {
 		return;
 	}
 
@@ -286,7 +293,7 @@ void Controller::UpdatePlayerPieMenuInput(std::array<bool, ControlState::CONTROL
 		m_ControlStates[ControlState::ACTOR_PREV_PREP] = true;
 		m_ReleaseTimer.Reset();
 		// No actions can be performed while switching actors, and short time thereafter
-	} else if (m_ReleaseTimer.IsPastRealMS(m_ReleaseDelay)) {
+	} else if (m_ReleaseTimer.IsPastSimMS(m_ReleaseDelay)) {
 		m_ControlStates[ControlState::WEAPON_FIRE] = g_UInputMan.ElementHeld(m_Player, InputElements::INPUT_FIRE);
 		m_ControlStates[ControlState::AIM_SHARP] = g_UInputMan.ElementHeld(m_Player, InputElements::INPUT_AIM);
 		m_ControlStates[ControlState::BODY_JUMPSTART] = g_UInputMan.ElementPressed(m_Player, InputElements::INPUT_JUMP);
@@ -408,7 +415,7 @@ void Controller::UpdatePlayerAnalogInput() {
 	bool pieMenuActive = m_ControlStates[ControlState::PIE_MENU_ACTIVE];
 
 	// Only change aim and move if not holding actor switch buttons - don't want to mess up AI's aim
-	if (!m_ControlStates[ControlState::ACTOR_PREV_PREP] && !m_ControlStates[ControlState::ACTOR_NEXT_PREP] && m_ReleaseTimer.IsPastRealMS(m_ReleaseDelay)) {
+	if (!m_ControlStates[ControlState::ACTOR_PREV_PREP] && !m_ControlStates[ControlState::ACTOR_NEXT_PREP] && m_ReleaseTimer.IsPastSimMS(m_ReleaseDelay)) {
 		m_AnalogMove = move;
 	}
 

@@ -1163,7 +1163,7 @@ void GameActivity::Update() {
 				g_FrameMan.ClearScreenText(ScreenOfPlayer(player));
 			} else if (m_ViewState[player] != ViewState::ActorSelect && !m_pBuyGUI[player]->IsVisible() && !m_LuaLockActor[player] && (m_PlayerController[player].IsState(ACTOR_NEXT_PREP) || m_PlayerController[player].IsState(ACTOR_PREV_PREP))) {
 				// Go into manual actor select mode if either actor switch buttons are held for a duration
-				if (m_ActorSelectTimer[player].IsPastRealMS(250)) {
+				if (m_ActorSelectTimer[player].IsPastSimMS(250)) {
 					// Set cursor to start at the head of controlled actor
 					if (m_ControlledActor[player]) {
 						// Give switched from actor an AI controller
@@ -1186,7 +1186,7 @@ void GameActivity::Update() {
 
 		if (m_ViewState[player] == ViewState::Observe) {
 			// If we're observing game over state, freeze the view for a bit so the player's input doesn't ruin the focus
-			if (!(m_ActivityState == ActivityState::Over && !m_GameOverTimer.IsPastRealMS(1000))) {
+			if (!(m_ActivityState == ActivityState::Over && !m_GameOverTimer.IsPastSimMS(1000))) {
 				// Get cursor input
 				m_PlayerController[player].RelativeCursorMovement(m_ObservationTarget[player], 1.2f);
 			}
@@ -1691,7 +1691,7 @@ void GameActivity::Update() {
 		}
 
 		// After a while of game over, change messages to the final one for everyone
-		if (m_ActivityState == ActivityState::Over && m_GameOverTimer.IsPastRealMS(m_GameOverPeriod)) {
+		if (m_ActivityState == ActivityState::Over && m_GameOverTimer.IsPastSimMS(m_GameOverPeriod)) {
 			g_FrameMan.ClearScreenText(ScreenOfPlayer(player));
 			// g_FrameMan.SetScreenText("Press [Esc] to leave the battlefield", ScreenOfPlayer(player), 750);
 			g_FrameMan.SetScreenText("Press [SPACE] or [START] to continue!", ScreenOfPlayer(player), 750);

@@ -10,6 +10,7 @@
 #include "UInputMan.h"
 #include "System.h"
 #include "DeterminismChecker.h"
+#include "SimDeterminism.h"
 
 using namespace RTE;
 
@@ -105,9 +106,15 @@ void SettingsMan::UpdateSettingsFile() const {
 	g_SettingsMan.Save(settingsWriter);
 }
 
+bool SettingsMan::GetForceImmediatePathingRequestCompletion() const {
+	// Otherwise pathing requests complete after however many sim updates their threads happen to take.
+	return m_ForceImmediatePathingRequestCompletion || SimulationMustBeDeterministic();
+}
+
 int SettingsMan::GetNumberOfLuaStatesOverride() const {
+	// Which Lua state a script runs on decides which random numbers it gets, so the number of them can't depend on how many CPU cores there are.
 	constexpr int luaStatesWhenCheckingDeterminism = 4;
-	if (m_NumberOfLuaStatesOverride == -1 && DeterminismChecker::IsActive()) {
+	if (m_NumberOfLuaStatesOverride == -1 && SimulationMustBeDeterministic()) {
 		return luaStatesWhenCheckingDeterminism;
 	}
 	return m_NumberOfLuaStatesOverride;

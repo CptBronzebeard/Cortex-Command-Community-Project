@@ -8,6 +8,7 @@
 #include "Vector.h"
 #include "InputScheme.h"
 #include "Gamepad.h"
+#include "PlayerInputFrame.h"
 #include "allegro/keyboard.h"
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_events.h>
@@ -82,7 +83,7 @@ namespace RTE {
 		/// Gets the currently used input device of the specified player.
 		/// @param whichPlayer Which player to get input device for.
 		/// @return A number value representing the currently used input device of this player. See InputDevice enumeration for values.
-		int GetInputDevice(int whichPlayer) const { return m_ControlScheme.at(whichPlayer).GetDevice(); }
+		int GetInputDevice(int whichPlayer) const { return GetPlayerInputDevice(whichPlayer); }
 
 		/// Access a specific player's control scheme.
 		/// @param whichPlayer Which player to get the scheme for.
@@ -98,6 +99,39 @@ namespace RTE {
 		/// @param whichDevice Which device to get the icon of.
 		/// @return A const pointer to the requested device's control scheme icon. Ownership is NOT transferred!
 		const Icon* GetDeviceIcon(int whichDevice) const { return (whichDevice < InputDevice::DEVICE_KEYB_ONLY || whichDevice > InputDevice::DEVICE_GAMEPAD_4) ? nullptr : m_DeviceIcons[whichDevice]; }
+#pragma endregion
+
+#pragma region Virtual Player Input
+		/// Samples what the per-player input queries would answer from the player's real input devices this update.
+		/// The player must not have a virtual input frame set while this is done.
+		/// @param whichPlayer Which player to sample.
+		/// @return The sampled frame.
+		PlayerInputFrame SamplePlayerInputFrame(int whichPlayer);
+
+		/// Makes every per-player input query for a player answer from a frame instead of the real devices, until ClearVirtualPlayerInput() is called.
+		/// @param whichPlayer Which player to set the frame for.
+		/// @param frame The frame to answer from. It is copied.
+		void SetVirtualPlayerInput(int whichPlayer, const PlayerInputFrame& frame) { m_VirtualPlayerInput.at(whichPlayer) = frame; }
+
+		/// Makes the per-player input queries of all players answer from their real devices again.
+		void ClearVirtualPlayerInput() { m_VirtualPlayerInput.fill(std::nullopt); }
+
+		/// Gets the virtual input frame a player's input queries are answered from, if there is one.
+		/// @param whichPlayer Which player to get the frame of.
+		/// @return The frame, or nullptr if the player's queries go to their real devices. Ownership is NOT transferred!
+		const PlayerInputFrame* GetVirtualPlayerInput(int whichPlayer) const {
+			return (whichPlayer >= Players::PlayerOne && whichPlayer < Players::MaxPlayerCount && m_VirtualPlayerInput[whichPlayer].has_value()) ? &m_VirtualPlayerInput[whichPlayer].value() : nullptr;
+		}
+
+		/// Gets the input device a player uses, from their virtual input frame if they have one, otherwise from their control scheme.
+		/// @param whichPlayer Which player to get the device of.
+		/// @return The InputDevice of the player.
+		InputDevice GetPlayerInputDevice(int whichPlayer) const;
+
+		/// Gets the digital aim speed of a player, from their virtual input frame if they have one, otherwise from their control scheme.
+		/// @param whichPlayer Which player to get the digital aim speed of.
+		/// @return The digital aim speed multiplier.
+		float GetPlayerDigitalAimSpeed(int whichPlayer) const;
 #pragma endregion
 
 #pragma region General Input Handling
@@ -507,6 +541,7 @@ namespace RTE {
 		bool m_OverrideInput; //!< If true then this instance operates in multiplayer mode and the input is overridden by network input.
 
 		std::array<InputScheme, Players::MaxPlayerCount> m_ControlScheme; //!< Which control scheme is being used by each player.
+		std::array<std::optional<PlayerInputFrame>, Players::MaxPlayerCount> m_VirtualPlayerInput; //!< For each player, the frame their per-player input queries are answered from instead of their real devices, if any.
 		const Icon* m_DeviceIcons[InputDevice::DEVICE_COUNT]; //!< The Icons representing all different devices.
 
 		float m_MouseSensitivity; //!< Mouse sensitivity multiplier while in Activity. HAS NO EFFECT IN MENUS.
