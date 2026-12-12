@@ -1465,7 +1465,7 @@ void BuyMenuGUI::Update() {
 
 		// Fire button removes items from the order list, including equipment on AHumans
 		if (isKeyboardControlled ? (m_pController->IsState(PRESS_FACEBUTTON) && !m_pController->IsState(AIM_SHARP)) : (m_pController->IsState(RELEASE_FACEBUTTON) && !m_IsDragging)) {
-			if (g_UInputMan.FlagShiftState()) {
+			if (g_UInputMan.PlayerShiftHeld(m_pController->GetPlayer())) {
 				ClearCartList();
 				pItem = nullptr;
 			} else {
@@ -1570,7 +1570,7 @@ void BuyMenuGUI::Update() {
 			} else {
 				SetEnabled(false);
 			}
-		} else if (m_pController->IsState(PRESS_SECONDARY) || g_UInputMan.AnyStartPress(false)) {
+		} else if (m_pController->IsState(PRESS_SECONDARY) || g_UInputMan.PlayerStartPressed(m_pController->GetPlayer(), false)) {
 			if (m_SelectingEquipment) {
 				EnableEquipmentSelection(false);
 			} else {
@@ -1801,7 +1801,7 @@ void BuyMenuGUI::Update() {
 					if (pItem) {
 						if (anEvent.GetData() & GUIListBox::MOUSE_LEFT) {
 							// TODO in future it would be nice to add the concept of a modifier key to Controller, so we can do this for gamepad inputs as well.
-							if (g_UInputMan.FlagShiftState()) {
+							if (g_UInputMan.PlayerShiftHeld(m_pController->GetPlayer())) {
 								ClearCartList();
 								pItem = nullptr;
 							}

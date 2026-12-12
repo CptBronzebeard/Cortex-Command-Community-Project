@@ -176,6 +176,50 @@ PlayerInputFrame UInputMan::SamplePlayerInputFrame(int whichPlayer) {
 	frame.AnalogAim = AnalogAimValues(whichPlayer);
 	frame.MouseMovement = GetMouseMovement(whichPlayer);
 	frame.GUIMousePosition = GetAbsoluteMousePosition(whichPlayer) / g_WindowMan.GetResMultiplier();
+
+	// Menus get the keyboard of players who play with one, as they always have.
+	InputDevice device = m_ControlScheme.at(whichPlayer).GetDevice();
+	if (device == InputDevice::DEVICE_KEYB_ONLY || device == InputDevice::DEVICE_MOUSE_KEYB) {
+		static const std::array<std::array<SDL_Scancode, 2>, PlayerInputFrame::GUIKeyCount> guiKeyScancodes = {{
+		    {SDL_SCANCODE_SPACE, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_TAB, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER},
+		    {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_LEFT, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_RIGHT, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_UP, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_DOWN, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_INSERT, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_DELETE, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_HOME, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_END, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_PAGEUP, SDL_SCANCODE_UNKNOWN},
+		    {SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_UNKNOWN},
+		}};
+		for (int key = 0; key < PlayerInputFrame::GUIKeyCount; ++key) {
+			for (SDL_Scancode scancode: guiKeyScancodes[key]) {
+				if (scancode == SDL_SCANCODE_UNKNOWN) {
+					continue;
+				}
+				if (KeyHeld(scancode)) {
+					frame.GUIKeysHeld |= static_cast<uint16_t>(1 << key);
+				}
+				if (KeyPressed(scancode)) {
+					frame.GUIKeysPressed |= static_cast<uint16_t>(1 << key);
+				}
+			}
+		}
+		SDL_Keymod modifiers = SDL_GetModState();
+		frame.GUIModifiers = static_cast<uint8_t>(((modifiers & SDL_KMOD_SHIFT) ? PlayerInputFrame::GUIModifierShift : 0) | ((modifiers & SDL_KMOD_CTRL) ? PlayerInputFrame::GUIModifierCtrl : 0) | ((modifiers & SDL_KMOD_ALT) ? PlayerInputFrame::GUIModifierAlt : 0) | ((modifiers & SDL_KMOD_GUI) ? PlayerInputFrame::GUIModifierCommand : 0));
+
+		// Only as much text as fits, without cutting a character's UTF-8 bytes apart.
+		size_t textLength = std::min(m_TextInput.size(), PlayerInputFrame::c_MaxGUITextInput);
+		while (textLength > 0 && textLength < m_TextInput.size() && (static_cast<unsigned char>(m_TextInput[textLength]) & 0xC0) == 0x80) {
+			--textLength;
+		}
+		std::copy_n(m_TextInput.begin(), textLength, frame.GUITextInput.begin());
+	}
 	return frame;
 }
 
@@ -197,6 +241,33 @@ Vector UInputMan::GetVirtualGUIMousePosition(int whichPlayer) const {
 	const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer);
 	RTEAssert(virtualInput, "Tried to get the virtual menu mouse position of a player without virtual input!");
 	return m_VirtualGUIMousePositionOverrides[whichPlayer].value_or(virtualInput->GUIMousePosition);
+}
+
+bool UInputMan::PlayerShiftHeld(int whichPlayer) const {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return (virtualInput->GUIModifiers & PlayerInputFrame::GUIModifierShift) != 0;
+	}
+	return FlagShiftState();
+}
+
+bool UInputMan::PlayerStartPressed(int whichPlayer, bool includeSpacebar) {
+	if (const PlayerInputFrame* virtualInput = GetVirtualPlayerInput(whichPlayer)) {
+		return PlayerInputFrame::HasBit(virtualInput->GUIKeysPressed, PlayerInputFrame::GUIKeyEscape) || (includeSpacebar && PlayerInputFrame::HasBit(virtualInput->GUIKeysPressed, PlayerInputFrame::GUIKeySpace)) || ElementPressed(whichPlayer, InputElements::INPUT_START);
+	}
+	return AnyStartPress(includeSpacebar);
+}
+
+bool UInputMan::AnyStartPressForSimulation(bool includeSpacebar) {
+	bool anyVirtualInput = false;
+	for (int player = Players::PlayerOne; player < Players::MaxPlayerCount; ++player) {
+		if (GetVirtualPlayerInput(player)) {
+			anyVirtualInput = true;
+			if (PlayerStartPressed(player, includeSpacebar)) {
+				return true;
+			}
+		}
+	}
+	return !anyVirtualInput && AnyStartPress(includeSpacebar);
 }
 
 bool UInputMan::MapToLocalInputDevices(int& whichPlayer) const {

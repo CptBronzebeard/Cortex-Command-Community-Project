@@ -4,6 +4,7 @@
 #include "WindowMan.h"
 #include "FrameMan.h"
 #include "UInputMan.h"
+#include "PlayerInputFrame.h"
 #include "Timer.h"
 #include <SDL3/SDL.h>
 #include <iostream>
@@ -70,12 +71,32 @@ void GUIInputWrapper::Update() {
 }
 
 void GUIInputWrapper::UpdateVirtualInput(const PlayerInputFrame& input) {
-	// The keyboard isn't part of the input that's the same everywhere, so menus of a player with virtual input don't get any. They're navigated with the mouse or the player's controls instead.
+	// The keys menus use, their modifiers and the text typed all come from the player's input frame. Keys held down repeat by sim updates rather than real time, so they do the same everywhere.
 	memset(m_KeyboardBuffer, 0, sizeof(uint8_t) * GUIInput::Constants::KEYBOARD_BUFFER_SIZE);
 	memset(m_ScanCodeState, 0, sizeof(uint8_t) * GUIInput::Constants::KEYBOARD_BUFFER_SIZE);
-	m_HasTextInput = false;
-	m_TextInput.clear();
-	m_Modifier = GUIInput::ModNone;
+	static_assert(PlayerInputFrame::GUIKeyCount <= std::tuple_size_v<decltype(m_VirtualKeyHeldUpdates)>);
+	static constexpr std::array<int, PlayerInputFrame::GUIKeyCount> guiLibraryKeys = {' ', GUIInput::Key_Backspace, GUIInput::Key_Tab, GUIInput::Key_Enter, GUIInput::Key_Escape, GUIInput::Key_LeftArrow, GUIInput::Key_RightArrow, GUIInput::Key_UpArrow, GUIInput::Key_DownArrow, GUIInput::Key_Insert, GUIInput::Key_Delete, GUIInput::Key_Home, GUIInput::Key_End, GUIInput::Key_PageUp, GUIInput::Key_PageDown};
+	constexpr int repeatDelayUpdates = 30;
+	constexpr int repeatIntervalUpdates = 3;
+	for (int key = 0; key < PlayerInputFrame::GUIKeyCount; ++key) {
+		bool held = PlayerInputFrame::HasBit(input.GUIKeysHeld, key);
+		bool pressed = PlayerInputFrame::HasBit(input.GUIKeysPressed, key);
+		int& heldUpdates = m_VirtualKeyHeldUpdates[key];
+		unsigned char& keyState = m_KeyboardBuffer[guiLibraryKeys[key]];
+		if (pressed || (held && heldUpdates == 0)) {
+			keyState = GUIInput::Pushed;
+			heldUpdates = 1;
+		} else if (held) {
+			keyState = (heldUpdates >= repeatDelayUpdates && (heldUpdates - repeatDelayUpdates) % repeatIntervalUpdates == 0) ? GUIInput::Repeat : GUIInput::None;
+			++heldUpdates;
+		} else {
+			keyState = heldUpdates > 0 ? GUIInput::Released : GUIInput::None;
+			heldUpdates = 0;
+		}
+	}
+	m_TextInput = std::string(input.GUITextInput.data());
+	m_HasTextInput = !m_TextInput.empty();
+	m_Modifier = input.GUIModifiers;
 
 	Vector mousePos = g_UInputMan.GetVirtualGUIMousePosition(m_Player);
 	m_MouseX = mousePos.GetFloorIntX();

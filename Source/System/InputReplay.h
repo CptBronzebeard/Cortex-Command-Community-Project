@@ -72,7 +72,7 @@ namespace RTE {
 			Playing
 		};
 
-		static constexpr char c_FileMagic[8] = {'C', 'C', 'R', 'P', 'L', 'A', 'Y', '2'}; //!< What every replay file starts with. The digit is the format version.
+		static constexpr char c_FileMagic[8] = {'C', 'C', 'R', 'P', 'L', 'A', 'Y', '3'}; //!< What every replay file starts with. The digit is the format version.
 
 		static Mode s_Mode; //!< Whether input is being recorded, played back or neither.
 		static bool s_Failed; //!< Whether something went wrong with the replay.

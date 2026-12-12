@@ -1705,7 +1705,7 @@ void GameActivity::Update() {
 			g_FrameMan.SetScreenText("Press [SPACE] or [START] to continue!", ScreenOfPlayer(player), 750);
 
 			// Actually end on space
-			if (g_UInputMan.AnyStartPress()) {
+			if (g_UInputMan.AnyStartPressForSimulation()) {
 				g_ActivityMan.EndActivity();
 				g_ActivityMan.SetInActivity(false);
 			}

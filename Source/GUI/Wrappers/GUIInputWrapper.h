@@ -42,6 +42,7 @@ namespace RTE {
 
 		std::unique_ptr<Timer> m_KeyTimer; //!< Timer for checking key hold duration.
 		std::unique_ptr<Timer> m_CursorAccelTimer; //!< Timer to calculate the mouse cursor acceleration when it is controller with the keyboard or joysticks.
+		std::array<int, 16> m_VirtualKeyHeldUpdates{}; //!< For each of PlayerInputFrame's GUIKeys, how many updates it's been held for, while going by virtual input, for repeating keys held down the same way everywhere.
 
 		/// Converts from SDL's key push to that used by this GUI lib, with timings for repeats taken into consideration.
 		/// @param sdlKey The key scancode.

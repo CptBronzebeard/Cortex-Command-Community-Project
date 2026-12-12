@@ -81,7 +81,7 @@ namespace {
 	};
 	static_assert(ID_USER_PACKET_ENUM + 100 + 11 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 5; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 6; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.

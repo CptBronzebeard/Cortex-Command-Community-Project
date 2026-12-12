@@ -33,6 +33,10 @@ void PlayerInputFrame::AddToHash(StateHasher& hasher) const {
 	hasher.Add(AnalogAim);
 	hasher.Add(MouseMovement);
 	hasher.Add(GUIMousePosition);
+	hasher.Add(GUIKeysHeld);
+	hasher.Add(GUIKeysPressed);
+	hasher.Add(GUIModifiers);
+	hasher.AddBytes(GUITextInput.data(), GUITextInput.size());
 }
 
 void PlayerInputFrame::Write(std::ostream& stream) const {
@@ -53,6 +57,10 @@ void PlayerInputFrame::Write(std::ostream& stream) const {
 	WriteValue(stream, MouseMovement.m_Y);
 	WriteValue(stream, GUIMousePosition.m_X);
 	WriteValue(stream, GUIMousePosition.m_Y);
+	WriteValue(stream, GUIKeysHeld);
+	WriteValue(stream, GUIKeysPressed);
+	WriteValue(stream, GUIModifiers);
+	stream.write(GUITextInput.data(), static_cast<std::streamsize>(GUITextInput.size()));
 }
 
 bool PlayerInputFrame::Read(std::istream& stream) {
@@ -73,6 +81,10 @@ bool PlayerInputFrame::Read(std::istream& stream) {
 	ReadValue(stream, MouseMovement.m_Y);
 	ReadValue(stream, GUIMousePosition.m_X);
 	ReadValue(stream, GUIMousePosition.m_Y);
+	ReadValue(stream, GUIKeysHeld);
+	ReadValue(stream, GUIKeysPressed);
+	ReadValue(stream, GUIModifiers);
+	stream.read(GUITextInput.data(), static_cast<std::streamsize>(GUITextInput.size()));
 	Sanitize();
 	return static_cast<bool>(stream);
 }
@@ -94,5 +106,19 @@ void PlayerInputFrame::Sanitize() {
 	MouseWheelChange = std::clamp(MouseWheelChange, -100, 100);
 	if (Device >= InputDevice::DEVICE_COUNT) {
 		Device = InputDevice::DEVICE_KEYB_ONLY;
+	}
+	constexpr uint16_t allGUIKeys = (1 << GUIKeyCount) - 1;
+	GUIKeysHeld &= allGUIKeys;
+	GUIKeysPressed &= allGUIKeys;
+	GUIModifiers &= GUIModifierAll;
+	// The text always ends, and has no control characters, which text boxes have no use for.
+	GUITextInput.back() = 0;
+	for (char& character: GUITextInput) {
+		if (character == 0) {
+			break;
+		}
+		if (static_cast<unsigned char>(character) < 0x20 || character == 0x7F) {
+			character = ' ';
+		}
 	}
 }

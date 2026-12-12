@@ -139,6 +139,22 @@ namespace RTE {
 		/// @return Whether the player's input devices are on this machine. If not, there's nothing to do on this machine.
 		bool MapToLocalInputDevices(int& whichPlayer) const;
 
+		/// Gets whether a player holds shift, for menus. From their virtual input frame if they have one, otherwise from the keyboard.
+		/// @param whichPlayer Which player to check for.
+		/// @return Whether shift is held.
+		bool PlayerShiftHeld(int whichPlayer) const;
+
+		/// Gets whether a player pressed a start button or escape, for menus. From their virtual input frame if they have one, otherwise from any input device, as AnyStartPress() does.
+		/// @param whichPlayer Which player to check for.
+		/// @param includeSpacebar Whether the spacebar counts too.
+		/// @return Whether start was pressed.
+		bool PlayerStartPressed(int whichPlayer, bool includeSpacebar);
+
+		/// Gets whether a start button or escape was pressed, for the simulation. While players have virtual input, it goes by that, so it's the same everywhere, otherwise it's AnyStartPress().
+		/// @param includeSpacebar Whether the spacebar counts too.
+		/// @return Whether start was pressed.
+		bool AnyStartPressForSimulation(bool includeSpacebar = true);
+
 		/// Gets the digital aim speed of a player, from their virtual input frame if they have one, otherwise from their control scheme.
 		/// @param whichPlayer Which player to get the digital aim speed of.
 		/// @return The digital aim speed multiplier.

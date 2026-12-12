@@ -3,6 +3,7 @@
 #include "Constants.h"
 #include "Vector.h"
 
+#include <array>
 #include <cstdint>
 #include <istream>
 #include <ostream>
@@ -18,6 +19,37 @@ namespace RTE {
 		static_assert(InputElements::INPUT_COUNT <= 64, "The input elements don't fit in the bitsets of a PlayerInputFrame!");
 		static_assert(MouseButtons::MAX_MOUSE_BUTTONS <= 8, "The mouse buttons don't fit in the bitsets of a PlayerInputFrame!");
 
+		/// The keys menus like the buy menu use, as far as the keyboard goes. Letters and such come as text instead.
+		enum GUIKey {
+			GUIKeySpace = 0,
+			GUIKeyBackspace,
+			GUIKeyTab,
+			GUIKeyEnter,
+			GUIKeyEscape,
+			GUIKeyLeft,
+			GUIKeyRight,
+			GUIKeyUp,
+			GUIKeyDown,
+			GUIKeyInsert,
+			GUIKeyDelete,
+			GUIKeyHome,
+			GUIKeyEnd,
+			GUIKeyPageUp,
+			GUIKeyPageDown,
+			GUIKeyCount
+		};
+
+		/// The modifier keys held, with the same values as GUIInput's.
+		enum GUIModifier {
+			GUIModifierShift = 0x01,
+			GUIModifierCtrl = 0x02,
+			GUIModifierAlt = 0x04,
+			GUIModifierCommand = 0x08,
+			GUIModifierAll = 0x0F
+		};
+
+		static constexpr size_t c_MaxGUITextInput = 15; //!< How many bytes of text typed in one sim update a frame holds. More than anyone types in a sixtieth of a second.
+
 		uint64_t ElementsHeld = 0; //!< One bit per InputElements value, for whether that element is held.
 		uint64_t ElementsPressed = 0; //!< One bit per InputElements value, for whether that element was pressed this update.
 		uint64_t ElementsReleased = 0; //!< One bit per InputElements value, for whether that element was released this update.
@@ -31,6 +63,10 @@ namespace RTE {
 		Vector AnalogAim; //!< The analog aim values, from a gamepad stick or the trapped mouse.
 		Vector MouseMovement; //!< The relative mouse movement this update.
 		Vector GUIMousePosition; //!< Where the mouse cursor is for menus like the buy menu, in game resolution pixels (not window pixels, which depend on the window's resolution multiplier).
+		uint16_t GUIKeysHeld = 0; //!< One bit per GUIKey, for whether that key is held, for menus.
+		uint16_t GUIKeysPressed = 0; //!< One bit per GUIKey, for whether that key was pressed this update, for menus.
+		uint8_t GUIModifiers = 0; //!< The GUIModifier keys held, for menus.
+		std::array<char, c_MaxGUITextInput + 1> GUITextInput{}; //!< The text typed this update, for menus, in UTF-8, ending with a 0.
 
 		/// Gets whether a bit is set in one of the bitsets.
 		/// @param bits The bitset to check.
@@ -46,7 +82,7 @@ namespace RTE {
 		/// Gets whether this frame has no input in it at all, leaving aside the settings that come from the control scheme, and the menu mouse position, which stays wherever the mouse was left.
 		/// @return Whether this frame is empty.
 		bool IsEmpty() const {
-			return ElementsHeld == 0 && ElementsPressed == 0 && ElementsReleased == 0 && MouseButtonsHeld == 0 && MouseButtonsPressed == 0 && MouseButtonsReleased == 0 && MouseWheelChange == 0 && AnalogMove.IsZero() && AnalogAim.IsZero() && MouseMovement.IsZero();
+			return ElementsHeld == 0 && ElementsPressed == 0 && ElementsReleased == 0 && MouseButtonsHeld == 0 && MouseButtonsPressed == 0 && MouseButtonsReleased == 0 && MouseWheelChange == 0 && AnalogMove.IsZero() && AnalogAim.IsZero() && MouseMovement.IsZero() && GUIKeysHeld == 0 && GUIKeysPressed == 0 && GUIModifiers == 0 && GUITextInput[0] == 0;
 		}
 
 		/// Makes a copy of this frame with all the input taken out, keeping the settings that come from the control scheme.

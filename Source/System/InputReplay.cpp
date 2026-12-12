@@ -192,6 +192,21 @@ PlayerInputFrame InputReplay::GenerateFuzzInput(int player) {
 	guiMousePosition.SetX(std::clamp(guiMousePosition.GetX() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResX - 1)));
 	guiMousePosition.SetY(std::clamp(guiMousePosition.GetY() + menuMouseMovement(s_FuzzRNG), 0.0F, static_cast<float>(c_DefaultResY - 1)));
 	frame.GUIMousePosition = guiMousePosition;
+
+	// Now and then a menu key gets pressed, a letter typed, or shift held, so fuzzing gets to menus' keyboard handling too.
+	// Never escape or space, though, which after a game is over end it, and that would end the run.
+	for (int key = 0; key < PlayerInputFrame::GUIKeyCount; ++key) {
+		if (key != PlayerInputFrame::GUIKeyEscape && key != PlayerInputFrame::GUIKeySpace && chance(s_FuzzRNG) < 0.003F) {
+			frame.GUIKeysHeld |= static_cast<uint16_t>(1 << key);
+			frame.GUIKeysPressed |= static_cast<uint16_t>(1 << key);
+		}
+	}
+	if (chance(s_FuzzRNG) < 0.01F) {
+		frame.GUITextInput[0] = static_cast<char>('a' + static_cast<int>(chance(s_FuzzRNG) * 25.99F));
+	}
+	if (chance(s_FuzzRNG) < 0.05F) {
+		frame.GUIModifiers = PlayerInputFrame::GUIModifierShift;
+	}
 	frame.Sanitize();
 
 	s_FuzzPreviousFrames[player] = frame;
