@@ -1,0 +1,62 @@
+name: Lockstep Release
+
+# Builds the lockstep multiplayer fork for Windows and publishes it as a GitHub release, bundled with the game data the same way the upstream release is.
+# Runs when a tag starting with "lockstep-v" is pushed, or by hand for a given tag.
+
+on:
+  push:
+    tags:
+      - "lockstep-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release as, starting with lockstep-v"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lockstep-release-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows Build
+    uses: ./.github/workflows/msbuild.yml
+    with:
+      upload_artefacts: true
+      build_configuration: "Final"
+
+  release:
+    name: Publish Release
+    runs-on: ubuntu-latest
+    needs: [build-windows]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the Windows build
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+
+      - name: Bundle the Windows release
+        run: |
+          ls -R release
+          zip --must-match -j CortexCommand-Lockstep.windows.zip \
+            release/Cortex\ Command*/Cortex\ Command*.exe \
+            release/Cortex\ Command*/Cortex\ Command*.pdb \
+            external/lib/win/fmod.dll
+          zip --must-match -r -u CortexCommand-Lockstep.windows.zip Data
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --target "${{ github.sha }}" \
+            --title "Cortex Command Lockstep Multiplayer ($TAG)" \
+            --notes-file .github/lockstep-release-notes.md \
+            "CortexCommand-Lockstep.windows.zip#Cortex Command Lockstep Multiplayer [$TAG] (Windows)"
