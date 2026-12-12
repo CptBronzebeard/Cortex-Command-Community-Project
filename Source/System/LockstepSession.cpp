@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <random>
 #include <deque>
 #include <iostream>
 #include <sstream>
@@ -52,13 +53,16 @@ std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerLiveFrom;
 std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerProgress;
 std::array<std::vector<int64_t>, Players::MaxPlayerCount> LockstepSession::s_PlayerResyncTimes;
 int64_t LockstepSession::s_RejoinHistorySimUpdates = 0;
+int64_t LockstepSession::s_NextHistorySimUpdate = 1;
+std::array<uint64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerRejoinTokens{};
+uint64_t LockstepSession::s_RejoinToken = 0;
 int64_t LockstepSession::s_WaitingSince = -1;
 
 namespace {
 	/// The messages sent between the machines of a lockstep game. They come after the ones the old network multiplayer uses.
 	enum LockstepMessageID : unsigned char {
-		LockstepHello = ID_USER_PACKET_ENUM + 100, //!< A joining machine introduces itself to the host: protocol version, build ID, scenario, game resolution.
-		LockstepWelcome, //!< The host lets a joining machine in: its player and the player count.
+		LockstepHello = ID_USER_PACKET_ENUM + 100, //!< A joining machine introduces itself to the host: protocol version, build ID, scenario, game resolution, and the rejoin token it got before, if it's rejoining.
+		LockstepWelcome, //!< The host lets a joining machine in: its player, the player count, and the rejoin token it has to show to rejoin as that player.
 		LockstepReject, //!< The host turns a joining machine away: why.
 		LockstepStart, //!< The host starts the game, as every player has joined: the input delay.
 		LockstepInput, //!< A joining machine's input for a sim update: the sim update, the input frame.
@@ -71,7 +75,8 @@ namespace {
 	};
 	static_assert(ID_USER_PACKET_ENUM + 100 + 10 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 3; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 4; //!< Changes whenever the messages or the input frames change.
+	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
 	constexpr int64_t c_MaxSimUpdatesAhead = 600; //!< How far past the sim update being run anything sent in is taken. Nothing a well-behaved machine sends gets near it, and it keeps a misbehaving one from filling up memory.
@@ -276,6 +281,10 @@ void LockstepSession::StartJoining(const std::string& hostAddress, unsigned shor
 		std::exit(EXIT_FAILURE);
 	}
 	s_Role = Role::Client;
+	// A machine that restarted to catch up got the token it rejoins with from before it restarted.
+	if (const char* rejoinToken = std::getenv("CCCP_LOCKSTEP_REJOIN_TOKEN")) {
+		s_RejoinToken = std::strtoull(rejoinToken, nullptr, 10);
+	}
 	std::cerr << "Lockstep: joining " << hostAddress << ":" << port << "." << std::endl;
 }
 
@@ -331,7 +340,7 @@ void LockstepSession::Update() {
 			case ID_CONNECTION_REQUEST_ACCEPTED:
 				if (s_Role == Role::Client) {
 					s_HostGUID = packet->guid;
-					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())), s_HostGUID);
+					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(s_RejoinToken), s_HostGUID);
 				}
 				break;
 			case ID_CONNECTION_ATTEMPT_FAILED:
@@ -416,6 +425,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			std::string scenario = reader.ReadString();
 			int32_t resX = reader.Read<int32_t>();
 			int32_t resY = reader.Read<int32_t>();
+			uint64_t rejoinToken = reader.Read<uint64_t>();
 			std::string rejection;
 			if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
 				rejection = "It runs a different version of the lockstep protocol.";
@@ -429,16 +439,18 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			} else if (playerOfSender() != Players::NoPlayer && s_PlayerStates[playerOfSender()] != PlayerState::Away) {
 				rejection = "It has already joined.";
 			}
-			// Before the game starts, a machine takes a player nobody has joined as yet. After, it takes the place of one that's gone.
-			PlayerState freeState = s_Started ? PlayerState::Away : PlayerState::NotJoined;
+			// Before the game starts, a machine takes a player nobody has joined as yet. After, it can only take the place of one that's gone, and only if it's the same machine coming back, as shown by the secret token that machine got when it joined.
 			int freePlayer = Players::NoPlayer;
 			for (int player = Players::PlayerOne; player < s_PlayerCount && freePlayer == Players::NoPlayer; ++player) {
-				if (player != s_LocalPlayer && s_PlayerStates[player] == freeState) {
+				if (player == s_LocalPlayer) {
+					continue;
+				}
+				if (s_Started ? (s_PlayerStates[player] == PlayerState::Away && rejoinToken != 0 && rejoinToken == s_PlayerRejoinTokens[player]) : s_PlayerStates[player] == PlayerState::NotJoined) {
 					freePlayer = player;
 				}
 			}
 			if (rejection.empty() && freePlayer == Players::NoPlayer) {
-				rejection = s_Started ? "The game has already started, and nobody is away to rejoin as." : "The game is full.";
+				rejection = s_Started ? "The game has already started, and only players who were in it can rejoin." : "The game is full.";
 			}
 			if (!rejection.empty()) {
 				Send(MessageWriter(LockstepReject).WriteString(rejection), senderGUID);
@@ -447,7 +459,14 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				break;
 			}
 			s_PlayerGUIDs[freePlayer] = senderGUID;
-			Send(MessageWriter(LockstepWelcome).Write(static_cast<int32_t>(freePlayer)).Write(static_cast<int32_t>(s_PlayerCount)), senderGUID);
+			if (!s_Started) {
+				// Not from the simulation's random numbers, which every machine knows, as nobody else should be able to guess it.
+				static std::mt19937_64 tokenGenerator(std::random_device{}());
+				do {
+					s_PlayerRejoinTokens[freePlayer] = tokenGenerator();
+				} while (s_PlayerRejoinTokens[freePlayer] == 0);
+			}
+			Send(MessageWriter(LockstepWelcome).Write(static_cast<int32_t>(freePlayer)).Write(static_cast<int32_t>(s_PlayerCount)).Write(s_PlayerRejoinTokens[freePlayer]), senderGUID);
 			if (s_Started) {
 				RejoinPlayer(freePlayer);
 			} else {
@@ -461,11 +480,13 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepWelcome: {
 			int32_t player = reader.Read<int32_t>();
 			int32_t playerCount = reader.Read<int32_t>();
+			uint64_t rejoinToken = reader.Read<uint64_t>();
 			if (!reader.IsValid() || player < Players::PlayerOne || player >= playerCount || playerCount != s_PlayerCount) {
 				Fail("The host sent a broken welcome.");
 				break;
 			}
 			s_LocalPlayer = player;
+			s_RejoinToken = rejoinToken;
 			std::cerr << "Lockstep: joined as player " << player + 1 << " of " << playerCount << "." << std::endl;
 			break;
 		}
@@ -487,13 +508,14 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepRejoin: {
 			int32_t inputDelay = reader.Read<int32_t>();
 			int64_t historySimUpdates = reader.Read<int64_t>();
-			if (!reader.IsValid() || inputDelay < 1 || inputDelay > c_MaxSimUpdatesAhead || historySimUpdates < 0) {
+			if (!reader.IsValid() || inputDelay < 1 || inputDelay > c_MaxSimUpdatesAhead || historySimUpdates < 0 || historySimUpdates > c_MaxHistorySimUpdates) {
 				Fail("The host sent a broken rejoin.");
 				break;
 			}
 			if (!s_Started && s_LocalPlayer != Players::NoPlayer) {
 				s_InputDelay = inputDelay;
 				s_RejoinHistorySimUpdates = historySimUpdates;
+				s_NextHistorySimUpdate = 1;
 				s_CatchingUp = true;
 				StartGame(true);
 			}
@@ -502,10 +524,12 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepInputHistory: {
 			int64_t firstSimUpdate = reader.Read<int64_t>();
 			int32_t count = reader.Read<int32_t>();
-			if (!reader.IsValid() || firstSimUpdate < 1 || count < 0 || count > c_InputHistoryChunkSize || firstSimUpdate + count - 1 > s_RejoinHistorySimUpdates) {
+			// The input to catch up with comes in order, and only as much of it as the host said there'd be.
+			if (!reader.IsValid() || !s_CatchingUp || firstSimUpdate != s_NextHistorySimUpdate || count < 1 || count > c_InputHistoryChunkSize || firstSimUpdate + count - 1 > s_RejoinHistorySimUpdates) {
 				Fail("The host sent broken input to catch up with.");
 				break;
 			}
+			s_NextHistorySimUpdate = firstSimUpdate + count;
 			for (int64_t simUpdate = firstSimUpdate; simUpdate < firstSimUpdate + count; ++simUpdate) {
 				SimUpdateInput input;
 				for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
@@ -534,7 +558,9 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
 				input.Frames[player] = reader.ReadFrame();
 			}
-			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= std::max(GetGameSimUpdate(), s_RejoinHistorySimUpdates) + c_MaxSimUpdatesAhead) {
+			// While catching up, input for the sim updates past the ones to catch up with already comes in, so those are taken too.
+			int64_t latestTaken = (s_CatchingUp ? std::max(GetGameSimUpdate(), s_RejoinHistorySimUpdates) : GetGameSimUpdate()) + c_MaxSimUpdatesAhead;
+			if (reader.IsValid() && simUpdate > GetGameSimUpdate() && simUpdate <= latestTaken) {
 				s_Input[simUpdate] = input;
 			}
 			break;
@@ -771,15 +797,18 @@ void LockstepSession::Relaunch() {
 		Fail("This machine's game stopped matching the host's, and it can't restart to catch up again.");
 		return;
 	}
-	// Leave right away so the host knows, and don't desync on purpose again when testing.
+	// Leave right away so the host knows, bring the rejoin token along, and don't desync on purpose again when testing.
 	SendDelayedMessages(true);
 	s_Peer->Shutdown(300);
 	RakNet::RakPeerInterface::DestroyInstance(s_Peer);
 	s_Peer = nullptr;
+	std::string rejoinToken = std::to_string(s_RejoinToken);
 #ifdef _WIN32
 	_putenv_s("CCCP_LOCKSTEP_DESYNC_AT", "");
+	_putenv_s("CCCP_LOCKSTEP_REJOIN_TOKEN", rejoinToken.c_str());
 #else
 	unsetenv("CCCP_LOCKSTEP_DESYNC_AT");
+	setenv("CCCP_LOCKSTEP_REJOIN_TOKEN", rejoinToken.c_str(), 1);
 #endif
 	std::cerr << std::flush;
 

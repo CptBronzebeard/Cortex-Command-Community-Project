@@ -143,6 +143,9 @@ namespace RTE {
 		static std::array<int64_t, Players::MaxPlayerCount> s_PlayerProgress; //!< For the host, the last sim update each player's machine has run, as far as the host knows.
 		static std::array<std::vector<int64_t>, Players::MaxPlayerCount> s_PlayerResyncTimes; //!< For the host, when each player had to resync, in real time milliseconds, to tell when a machine keeps desyncing.
 		static int64_t s_RejoinHistorySimUpdates; //!< For a rejoining machine, how many sim updates of input the host is sending it to catch up with.
+		static int64_t s_NextHistorySimUpdate; //!< For a rejoining machine, the sim update the next input to catch up with from the host has to start at, as it comes in order.
+		static std::array<uint64_t, Players::MaxPlayerCount> s_PlayerRejoinTokens; //!< For the host, the secret each player's machine got when it joined, which it has to show to rejoin as that player.
+		static uint64_t s_RejoinToken; //!< For a joining machine, the secret the host gave it, to show when rejoining.
 
 		static int64_t s_WaitingSince; //!< When the simulation started waiting for input, in real time milliseconds, or -1 if it isn't waiting.
 
