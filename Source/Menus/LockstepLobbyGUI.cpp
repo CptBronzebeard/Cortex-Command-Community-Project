@@ -245,7 +245,7 @@ void LockstepLobbyGUI::UpdateMenuWindow() {
 	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5F, io.DisplaySize.y * 0.5F), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
 	ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
 	if (ImGui::Begin("Lockstep Multiplayer", &s_MenuWindowOpen, ImGuiWindowFlags_NoCollapse)) {
-		ImGui::TextWrapped("Every player's machine runs the whole game, and only the players' input goes over the network. Everyone has to play the same release, on the same OS, at the same game resolution.");
+		ImGui::TextWrapped("Every player's machine runs the whole game, and only the players' input goes over the network. Everyone has to play the same release, on the same OS.");
 		ImGui::Separator();
 		if (ImGui::BeginTabBar("LockstepTabs")) {
 			if (ImGui::BeginTabItem("Host")) {

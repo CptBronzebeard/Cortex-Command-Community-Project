@@ -481,8 +481,9 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			uint32_t protocolVersion = reader.Read<uint32_t>();
 			std::string buildID = reader.ReadString();
 			std::string scenario = reader.ReadString();
-			int32_t resX = reader.Read<int32_t>();
-			int32_t resY = reader.Read<int32_t>();
+			// The game resolution is sent along, but they can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimResX().
+			static_cast<void>(reader.Read<int32_t>());
+			static_cast<void>(reader.Read<int32_t>());
 			uint64_t rejoinToken = reader.Read<uint64_t>();
 			std::string rejection;
 			if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
@@ -491,9 +492,6 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				rejection = "It runs a different build of the game (" + buildID + " here, " + GetBuildID() + " on the host), which could play out differently.";
 			} else if (scenario != s_Scenario) {
 				rejection = "It was started with different arguments.\nIt has:\n" + scenario + "The host has:\n" + s_Scenario;
-			} else if (resX != g_WindowMan.GetResX() || resY != g_WindowMan.GetResY()) {
-				// Menus like the buy menu are laid out by the game resolution, and what a mouse click hits has to be the same everywhere. The window can still be scaled up differently.
-				rejection = "Its game resolution is " + std::to_string(resX) + "x" + std::to_string(resY) + ", but the host's is " + std::to_string(g_WindowMan.GetResX()) + "x" + std::to_string(g_WindowMan.GetResY()) + ". Everyone has to play at the same game resolution.";
 			} else if (playerOfSender() != Players::NoPlayer && s_PlayerStates[playerOfSender()] != PlayerState::Away) {
 				rejection = "It has already joined.";
 			}
@@ -1118,9 +1116,10 @@ int LockstepSession::PollScenarioQuery(ScenarioInfo& info, std::string& error) {
 					info.Incompatibility = "The host runs a different version of the game.";
 				} else if (buildID != GetBuildID()) {
 					info.Incompatibility = "The host runs a different build of the game (" + buildID + ", this is " + GetBuildID() + "). Everyone has to play the same release on the same OS.";
-				} else if (resX != g_WindowMan.GetResX() || resY != g_WindowMan.GetResY()) {
-					info.Incompatibility = "The host plays at a game resolution of " + std::to_string(resX) + "x" + std::to_string(resY) + ", but this game's is " + std::to_string(g_WindowMan.GetResX()) + "x" + std::to_string(g_WindowMan.GetResY()) + ". Set the same resolution in the video settings.";
 				}
+				// The game resolutions can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimResX().
+				static_cast<void>(resX);
+				static_cast<void>(resY);
 				info.Compatible = info.Incompatibility.empty();
 				s_QueryPeer->DeallocatePacket(packet);
 				StopScenarioQuery();

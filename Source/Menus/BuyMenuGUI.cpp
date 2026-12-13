@@ -146,7 +146,7 @@ int BuyMenuGUI::Create(Controller* pController) {
 	}
 
 	// Stretch the invisible root box to fill the screen
-	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_FrameMan.GetSimResX(), g_FrameMan.GetSimResY());
 
 	// Make sure we have convenient points to teh containing GUI colleciton boxes that we will manipulate the positions of
 	if (!m_pParentBox) {
@@ -209,7 +209,7 @@ int BuyMenuGUI::Create(Controller* pController) {
 	m_pDeleteButton->SetVisible(false);
 
 	// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
-	int stretchAmount = g_WindowMan.GetResY() / 2;
+	int stretchAmount = g_FrameMan.GetSimResY() / 2;
 
 	if (!g_FrameMan.GetHSplit()) {
 		m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
@@ -460,7 +460,7 @@ bool BuyMenuGUI::SaveAllLoadoutsToFile() {
 void BuyMenuGUI::SetEnabled(bool enable) {
 	if (enable && m_MenuEnabled != ENABLED && m_MenuEnabled != ENABLING) {
 		// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
-		int stretchAmount = g_FrameMan.GetPlayerScreenHeight() - m_pParentBox->GetHeight();
+		int stretchAmount = g_FrameMan.GetSimPlayerScreenHeight() - m_pParentBox->GetHeight();
 		if (stretchAmount != 0) {
 			m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
 			m_pShopList->SetSize(m_pShopList->GetWidth(), m_pShopList->GetHeight() + stretchAmount);
@@ -483,7 +483,7 @@ void BuyMenuGUI::SetEnabled(bool enable) {
 		// Move the mouse cursor to the middle of the player's screen
 		int mouseOffX, mouseOffY;
 		m_pGUIInput->GetMouseOffset(mouseOffX, mouseOffY);
-		Vector mousePos(-mouseOffX + (g_FrameMan.GetPlayerFrameBufferWidth(m_pController->GetPlayer()) / 2), -mouseOffY + (g_FrameMan.GetPlayerFrameBufferHeight(m_pController->GetPlayer()) / 2));
+		Vector mousePos(-mouseOffX + (g_FrameMan.GetSimPlayerFrameBufferWidth(m_pController->GetPlayer()) / 2), -mouseOffY + (g_FrameMan.GetSimPlayerFrameBufferHeight(m_pController->GetPlayer()) / 2));
 		g_UInputMan.SetMousePos(mousePos, m_pController->GetPlayer());
 
 		// Default focus to the menu button

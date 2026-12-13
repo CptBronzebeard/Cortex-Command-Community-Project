@@ -130,6 +130,24 @@ namespace RTE {
 		/// @return The height of the player screens for the simulation.
 		int GetSimPlayerScreenHeight() const;
 
+		/// Gets the width of a player's frame buffer as far as the simulation is concerned, for laying out menus that affect it, like the buy menu, whose layout decides what a mouse click hits. See GetSimPlayerScreenWidth().
+		/// @param player The player.
+		/// @return The width of the player's frame buffer for the simulation.
+		int GetSimPlayerFrameBufferWidth(int player) const;
+
+		/// Gets the height of a player's frame buffer as far as the simulation is concerned. See GetSimPlayerFrameBufferWidth().
+		/// @param player The player.
+		/// @return The height of the player's frame buffer for the simulation.
+		int GetSimPlayerFrameBufferHeight(int player) const;
+
+		/// Gets the game resolution's width as far as the simulation is concerned, for laying out menus that affect it. See GetSimPlayerScreenWidth().
+		/// @return The game resolution's width for the simulation.
+		int GetSimResX() const;
+
+		/// Gets the game resolution's height as far as the simulation is concerned. See GetSimResX().
+		/// @return The game resolution's height for the simulation.
+		int GetSimResY() const;
+
 		/// Gets the resolution multiplier.
 		float GetResolutionMultiplier() const;
 

@@ -1256,7 +1256,7 @@ void GameActivity::Update() {
 					m_ControlledActor[player]->GetPieMenu()->DoDisableAnimation();
 				}
 			} else if (pMarkedActor && pMarkedActor->GetPieMenu()) {
-				int quarterFrameBuffer = g_FrameMan.GetPlayerFrameBufferWidth(player) / 4;
+				int quarterFrameBuffer = g_FrameMan.GetSimPlayerFrameBufferWidth(player) / 4;
 				if (markedDistance.MagnitudeIsGreaterThan(static_cast<float>(quarterFrameBuffer))) {
 					pMarkedActor->GetPieMenu()->Wobble();
 				} else {
@@ -1555,7 +1555,7 @@ void GameActivity::Update() {
 			// Interpolate the LZ altitude to the height of the highest terrain point at the player-chosen X
 			float prevHeight = m_LandingZone[player].m_Y;
 
-			float viewOffset = g_FrameMan.GetPlayerScreenHeight() / 4;
+			float viewOffset = g_FrameMan.GetSimPlayerScreenHeight() / 4;
 			m_LandingZone[player].m_Y = 0.0f;
 			if (g_SceneMan.GetTerrain() && g_SceneMan.GetTerrain()->GetOrbitDirection() == Directions::Down) {
 				m_LandingZone[player].m_Y = g_SceneMan.GetSceneHeight();
@@ -1683,7 +1683,7 @@ void GameActivity::Update() {
 
 		// Start LZ picking mode if a purchase was made
 		if (m_pBuyGUI[player]->PurchaseMade()) {
-			m_LZCursorWidth[player] = std::min(m_pBuyGUI[player]->GetDeliveryWidth(), g_FrameMan.GetPlayerScreenWidth() - 24);
+			m_LZCursorWidth[player] = std::min(m_pBuyGUI[player]->GetDeliveryWidth(), g_FrameMan.GetSimPlayerScreenWidth() - 24);
 			m_pBuyGUI[player]->SetEnabled(false);
 			//            SwitchToPrevActor(player, team, m_Brain[player]);
 			// Start selecting the landing zone

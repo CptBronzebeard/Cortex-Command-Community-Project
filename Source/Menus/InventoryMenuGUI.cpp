@@ -215,10 +215,10 @@ int InventoryMenuGUI::SetupFullOrTransferMode() {
 		s_CursorBitmap = cursorFile.GetAsBitmap();
 	}
 
-	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_FrameMan.GetSimResX(), g_FrameMan.GetSimResY());
 
 	m_GUITopLevelBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("CollectionBox_InventoryMenuGUI"));
-	m_GUITopLevelBox->SetPositionAbs(g_FrameMan.GetPlayerFrameBufferWidth(m_MenuController->GetPlayer()), 0);
+	m_GUITopLevelBox->SetPositionAbs(g_FrameMan.GetSimPlayerFrameBufferWidth(m_MenuController->GetPlayer()), 0);
 	m_GUITopLevelBoxFullSize.SetXY(static_cast<float>(m_GUITopLevelBox->GetWidth()), static_cast<float>(m_GUITopLevelBox->GetHeight()));
 	m_GUIInformationText = dynamic_cast<GUILabel*>(m_GUIControlManager->GetControl("Label_InformationText"));
 	m_GUIInformationToggleButton = dynamic_cast<GUIButton*>(m_GUIControlManager->GetControl("Button_InformationToggle"));

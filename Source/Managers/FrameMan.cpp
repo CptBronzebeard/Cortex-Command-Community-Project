@@ -45,6 +45,22 @@ int FrameMan::GetSimPlayerScreenHeight() const {
 	return SimulationMustBeDeterministic() ? c_DefaultResY : GetPlayerScreenHeight();
 }
 
+int FrameMan::GetSimPlayerFrameBufferWidth(int player) const {
+	return SimulationMustBeDeterministic() ? c_DefaultResX : GetPlayerFrameBufferWidth(player);
+}
+
+int FrameMan::GetSimPlayerFrameBufferHeight(int player) const {
+	return SimulationMustBeDeterministic() ? c_DefaultResY : GetPlayerFrameBufferHeight(player);
+}
+
+int FrameMan::GetSimResX() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResX : g_WindowMan.GetResX();
+}
+
+int FrameMan::GetSimResY() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResY : g_WindowMan.GetResY();
+}
+
 void BitmapDeleter::operator()(BITMAP* bitmap) const { destroy_bitmap(bitmap); }
 void SurfaceDeleter::operator()(SDL_Surface* surface) const { SDL_DestroySurface(surface); }
 

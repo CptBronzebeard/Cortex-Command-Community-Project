@@ -9,7 +9,7 @@ Every player's machine runs the whole game, and only the players' input goes ove
 3. The others: main menu → **Multiplayer** → **Join** → the host's address → **Join game**.
 4. The game starts once everyone has joined.
 
-Everyone has to play the same release on the same OS, at the same game resolution (Settings → Video). The host's UDP port 27450 has to be reachable: on a LAN it is as is; over the internet, forward it on the router, or use a virtual LAN such as Tailscale or ZeroTier.
+Everyone has to play the same release on the same OS. The host's UDP port 27450 has to be reachable: on a LAN it is as is; over the internet, forward it on the router, or use a virtual LAN such as Tailscale or ZeroTier.
 
 - **Pausing** (Esc) lets the others play on, and the paused game catches up when unpaused. The host pausing pauses everyone.
 - **A game that desyncs** restarts itself and catches up on its own.
@@ -26,7 +26,7 @@ Command line: `-activity <Type> "<Activity>" "<Scene>" -lockstep-host <port> -lo
 3. Остальные: главное меню → **Multiplayer** → **Join** → адрес хоста → **Join game**.
 4. Игра начнётся, когда подключатся все.
 
-У всех должны быть одинаковые релиз, ОС и игровое разрешение (Settings → Video). У хоста должен быть доступен UDP-порт 27450: в локальной сети он доступен и так, через интернет его нужно пробросить на роутере или воспользоваться виртуальной сетью вроде Tailscale или ZeroTier.
+У всех должны быть одинаковый релиз и ОС, разрешение может быть любым. У хоста должен быть доступен UDP-порт 27450: в локальной сети он доступен и так, через интернет его нужно пробросить на роутере или воспользоваться виртуальной сетью вроде Tailscale или ZeroTier.
 
 - **Пауза** (Esc): остальные играют дальше, после паузы игра догоняет. Пауза у хоста останавливает всех.
 - **Рассинхрон:** игра сама перезапускается и догоняет.

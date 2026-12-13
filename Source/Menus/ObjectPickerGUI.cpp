@@ -79,12 +79,12 @@ int ObjectPickerGUI::Create(Controller* controller, int whichModuleSpace, const 
 		s_Cursor = cursorFile.GetAsBitmap();
 	}
 
-	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_FrameMan.GetSimResX(), g_FrameMan.GetSimResY());
 
 	if (!m_ParentBox) {
 		m_ParentBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("PickerGUIBox"));
 	}
-	m_ParentBox->SetPositionAbs(g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer()), 0);
+	m_ParentBox->SetPositionAbs(g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer()), 0);
 	m_ParentBox->SetEnabled(false);
 	m_ParentBox->SetVisible(false);
 	m_GroupsList = dynamic_cast<GUIListBox*>(m_GUIControlManager->GetControl("GroupsLB"));
@@ -98,7 +98,7 @@ int ObjectPickerGUI::Create(Controller* controller, int whichModuleSpace, const 
 	m_ObjectsList->SetAlternateDrawMode(true);
 	m_ObjectsList->SetMultiSelect(false);
 
-	int stretchAmount = g_FrameMan.GetPlayerScreenHeight() - m_ParentBox->GetHeight();
+	int stretchAmount = g_FrameMan.GetSimPlayerScreenHeight() - m_ParentBox->GetHeight();
 	if (stretchAmount != 0) {
 		m_ParentBox->SetSize(m_ParentBox->GetWidth(), m_ParentBox->GetHeight() + stretchAmount);
 		m_GroupsList->SetSize(m_GroupsList->GetWidth(), m_GroupsList->GetHeight() + stretchAmount);
@@ -125,7 +125,7 @@ void ObjectPickerGUI::SetEnabled(bool enable) {
 	if (enable && m_PickerState != PickerState::Enabled && m_PickerState != PickerState::Enabling) {
 		m_PickerState = PickerState::Enabling;
 		g_UInputMan.TrapMousePos(false, m_Controller->GetPlayer());
-		Vector playerFramebufferCenter = Vector(static_cast<float>(g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer())), static_cast<float>(g_FrameMan.GetPlayerFrameBufferHeight(m_Controller->GetPlayer()))) / 2;
+		Vector playerFramebufferCenter = Vector(static_cast<float>(g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer())), static_cast<float>(g_FrameMan.GetSimPlayerFrameBufferHeight(m_Controller->GetPlayer()))) / 2;
 		g_UInputMan.SetMousePos(playerFramebufferCenter, m_Controller->GetPlayer());
 
 		SetListFocus(m_ObjectsList->GetItemList()->empty() ? PickerFocus::GroupList : PickerFocus::ObjectList);
@@ -568,11 +568,11 @@ void ObjectPickerGUI::AnimateOpenClose() {
 	if (m_PickerState == PickerState::Enabling) {
 		m_ParentBox->SetVisible(true);
 
-		int enabledPos = g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer()) - m_ParentBox->GetWidth();
+		int enabledPos = g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer()) - m_ParentBox->GetWidth();
 		float travelCompletionDistance = std::floor(static_cast<float>(enabledPos - m_ParentBox->GetXPos()) * m_OpenCloseSpeed);
 
 		m_ParentBox->SetPositionAbs(m_ParentBox->GetXPos() + static_cast<int>(travelCompletionDistance), 0);
-		g_CameraMan.SetScreenOcclusion(Vector(static_cast<float>(m_ParentBox->GetXPos() - g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer())), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_Controller->GetPlayer()));
+		g_CameraMan.SetScreenOcclusion(Vector(static_cast<float>(m_ParentBox->GetXPos() - g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer())), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_Controller->GetPlayer()));
 
 		if (m_ParentBox->GetXPos() <= enabledPos) {
 			m_ParentBox->SetEnabled(true);
@@ -582,13 +582,13 @@ void ObjectPickerGUI::AnimateOpenClose() {
 		m_ParentBox->SetEnabled(false);
 		m_PopupBox->SetVisible(false);
 
-		int disabledPos = g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer());
+		int disabledPos = g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer());
 		float travelCompletionDistance = std::ceil(static_cast<float>(disabledPos - m_ParentBox->GetXPos()) * m_OpenCloseSpeed);
 
 		m_ParentBox->SetPositionAbs(m_ParentBox->GetXPos() + static_cast<int>(travelCompletionDistance), 0);
-		g_CameraMan.SetScreenOcclusion(Vector(static_cast<float>(m_ParentBox->GetXPos() - g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer())), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_Controller->GetPlayer()));
+		g_CameraMan.SetScreenOcclusion(Vector(static_cast<float>(m_ParentBox->GetXPos() - g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer())), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_Controller->GetPlayer()));
 
-		if (m_ParentBox->GetXPos() >= g_FrameMan.GetPlayerFrameBufferWidth(m_Controller->GetPlayer())) {
+		if (m_ParentBox->GetXPos() >= g_FrameMan.GetSimPlayerFrameBufferWidth(m_Controller->GetPlayer())) {
 			m_ParentBox->SetVisible(false);
 			m_PickerState = PickerState::Disabled;
 		}
