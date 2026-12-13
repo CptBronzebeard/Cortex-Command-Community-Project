@@ -56,7 +56,7 @@ namespace RTE {
 		/// @return What's wrong with them, or an empty string if they were set.
 		std::string ApplySimulationSettings(const std::string& simulationSettings);
 
-		/// Sets which mods are enabled and which global scripts, to those of a lockstep game's host, for this run only: they don't get saved to the settings file. Has to be done before the data modules are loaded.
+		/// Turns off the mods and global scripts a lockstep game's host doesn't have, for this run only: it doesn't get saved to the settings file. Ones turned off here stay off. Has to be done before the data modules are loaded.
 		/// @param enabledMods The mods the host has enabled, by their module file names, like "MyMod.rte". The official modules are always enabled.
 		/// @param enabledGlobalScripts The global scripts the host has enabled, by their preset names.
 		void ApplyModsAndGlobalScripts(const std::vector<std::string>& enabledMods, const std::vector<std::string>& enabledGlobalScripts);
@@ -293,10 +293,9 @@ namespace RTE {
 		/// @return Whether the mod is disabled via settings.
 		bool IsModDisabled(const std::string& modModule) const {
 			// In a lockstep game, the mods are the host's.
-			if (m_LockstepModsSet) {
-				return !m_LockstepEnabledMods.contains(modModule);
-			}
-			return (m_DisabledMods.find(modModule) != m_DisabledMods.end()) ? m_DisabledMods.at(modModule) : false;
+			bool disabledHere = (m_DisabledMods.find(modModule) != m_DisabledMods.end()) ? m_DisabledMods.at(modModule) : false;
+			// In a lockstep game, the mods are the host's, as far as they're enabled here too.
+			return disabledHere || (m_LockstepModsSet && !m_LockstepEnabledMods.contains(modModule));
 		}
 
 		/// Gets the map of global scripts which are enabled.
@@ -449,8 +448,9 @@ namespace RTE {
 
 		/// Reads settings that change how the simulation plays out, as GetSimulationSettings() gives them, checking they're nothing else.
 		/// @param simulationSettings The settings.
+		/// @param fromHost Whether they're from a lockstep game's host, which only get to be in the range each setting works with, rather than this machine's own, which are whatever they were.
 		/// @return What's wrong with them, or an empty string if they were read.
-		std::string ReadSimulationSettings(const std::string& simulationSettings);
+		std::string ReadSimulationSettings(const std::string& simulationSettings, bool fromHost);
 
 	private:
 		static const std::string c_ClassName; //!< A string with the friendly-formatted type name of this.

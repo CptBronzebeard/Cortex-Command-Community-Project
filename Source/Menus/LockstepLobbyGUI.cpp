@@ -172,6 +172,22 @@ std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioIn
 	if (!dynamic_cast<const GameActivity*>(g_PresetMan.GetEntityPreset(*(activityArgument + 1), *(activityArgument + 2))) || !dynamic_cast<const Scene*>(g_PresetMan.GetEntityPreset("Scene", *(activityArgument + 3)))) {
 		return "The host's game is an activity or scene this game doesn't have.";
 	}
+	// Mods and global scripts are only ever turned off to match the host's, as only the player gets to turn on what runs on their machine.
+	LockstepSession::SimulationSetup localSetup = LockstepSession::SimulationSetup::GetLocal();
+	std::string missing;
+	for (const std::string& mod: info.Setup.Mods) {
+		if (std::find(localSetup.Mods.begin(), localSetup.Mods.end(), mod) == localSetup.Mods.end()) {
+			missing += (missing.empty() ? "" : ", ") + std::string("the mod ") + mod;
+		}
+	}
+	for (const std::string& globalScript: info.Setup.GlobalScripts) {
+		if (std::find(localSetup.GlobalScripts.begin(), localSetup.GlobalScripts.end(), globalScript) == localSetup.GlobalScripts.end()) {
+			missing += (missing.empty() ? "" : ", ") + std::string("the global script ") + globalScript;
+		}
+	}
+	if (!missing.empty()) {
+		return "The host's game uses " + missing + ", which this game doesn't have enabled. Install and enable them in the mod manager to join.";
+	}
 	arguments = otherArguments;
 	arguments.insert(arguments.end(), scenarioArguments->begin(), scenarioArguments->end());
 	// The host's settings that change how the game plays out, mods and global scripts, so this machine's game plays out the same. They go for that run only.
