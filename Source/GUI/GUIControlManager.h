@@ -58,6 +58,12 @@ namespace RTE {
 		/// @param pScreen The GUIScreen to draw to, overriding the one passed in on construction.
 		void DrawMouse(GUIScreen* guiScreen = nullptr);
 
+		/// Draws the mouse somewhere else than the input has it, as where a lockstep game's player has moved it before their input gets through to the simulation.
+		/// @param guiScreen The screen to draw to.
+		/// @param mouseX Where to draw the mouse, horizontally.
+		/// @param mouseY Where to draw the mouse, vertically.
+		void DrawMouse(GUIScreen* guiScreen, int mouseX, int mouseY);
+
 		/// Enables and disables the mouse completely for this.
 		/// @param enable Enable? (default: true) { m_GUIManager->EnableMouse(enable)
 		void EnableMouse(bool enable = true) { m_GUIManager->EnableMouse(enable); }

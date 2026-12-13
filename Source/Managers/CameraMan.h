@@ -88,6 +88,11 @@ namespace RTE {
 		/// @return Current target vector in Scene coordinates.
 		Vector GetScrollTarget(int screenId = 0) const;
 
+		/// Sets how far ahead of its scroll target a screen's view goes, which only changes what's drawn, not the scroll target the simulation sees. For showing a lockstep game's player where they're aiming before their input gets through.
+		/// @param lead How far ahead of the scroll target to go.
+		/// @param screenId Which screen.
+		void SetViewLead(const Vector& lead, int screenId) { m_Screens[screenId].ViewLead = lead; }
+
 		/// Interpolates a smooth scroll of the view from wherever it is now, towards centering on a new scroll target over time.
 		/// @param targetCenter The new target vector in Scene coordinates.
 		/// @param speed The normalized speed at screen the view scrolls. 0 being no movement, and 1.0 being instant movement to the target in one frame.
@@ -184,6 +189,7 @@ namespace RTE {
 			Vector Offset; //!< The position of the upper left corner of the view.
 			Vector DeltaOffset; //!< The difference in current offset and the Update() before.
 			Vector ScrollTarget; //!< The final offset target of the current scroll interpolation, in scene coordinates.
+			Vector ViewLead; //!< How far ahead of the scroll target the view goes, for drawing only. See SetViewLead().
 
 			Timer ScrollTimer; //!< Scroll timer for making scrolling work framerate independently.
 			float ScrollSpeed = 0; //!< The normalized speed the screen's view scrolls. 0 being no movement, and 1.0 being instant movement to the target in one frame.

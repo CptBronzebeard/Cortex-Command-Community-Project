@@ -1841,6 +1841,39 @@ void GameActivity::Update() {
 	*/
 }
 
+bool GameActivity::GetPredictedAimDirection(int player, Vector& direction) const {
+	if (player < Players::PlayerOne || player >= Players::MaxPlayerCount) {
+		return false;
+	}
+	const PlayerInputFrame* input = LockstepSession::GetPredictionInput(player);
+	Actor* actor = m_ControlledActor[player];
+	if (!input || !actor || m_ViewState[player] != ViewState::Normal || !(dynamic_cast<const AHuman*>(actor) || dynamic_cast<const ACrab*>(actor)) || actor->GetController()->IsState(PIE_MENU_ACTIVE) || actor->GetStatus() == Actor::INACTIVE) {
+		return false;
+	}
+	// AHuman and ACrab aim the way the analog aim points, which is how the mouse aims too, turning to face that way, as far up and down as they can aim.
+	const Vector& analogAim = input->AnalogAim;
+	if (analogAim.MagnitudeIsLessThan(0.1F)) {
+		return false;
+	}
+	float facing = analogAim.GetX() < 0 ? -1.0F : (analogAim.GetX() > 0 ? 1.0F : (actor->IsHFlipped() ? -1.0F : 1.0F));
+	float elevation = std::clamp(std::atan2(-analogAim.GetY(), std::abs(analogAim.GetX())), -actor->GetAimRange(), actor->GetAimRange());
+	direction.SetXY(facing * std::cos(elevation), -std::sin(elevation));
+	return true;
+}
+
+Vector GameActivity::GetPredictedViewLead(int screen) const {
+	int player = PlayerOfScreen(screen);
+	Vector direction;
+	if (!GetPredictedAimDirection(player, direction)) {
+		return Vector();
+	}
+	// The view goes to where the actor looks, ahead of it the way it aims, as in AHuman::Update(), so turning that the predicted way shows where it'll look.
+	const Actor* actor = m_ControlledActor[player];
+	Vector velocityLead = actor->GetVel().MagnitudeIsGreaterThan(10.0F) ? actor->GetVel() * std::sqrt(actor->GetVel().GetMagnitude() * 0.1F) : Vector();
+	Vector sight = actor->GetViewPoint() - actor->GetPos().GetFloored() - velocityLead;
+	return direction * sight.GetMagnitude() - sight;
+}
+
 void GameActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int which) {
 	if (which < 0 || which >= c_MaxScreenCount)
 		return;
@@ -2021,6 +2054,18 @@ void GameActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int w
 				else
 					itr->Draw(pTargetBitmap, m_aObjCursor[cursor][frame], nearestBoxItr->GetWithinBox(objScenePos) - targetPos, ARROWDOWN);
 			}
+		}
+	}
+
+	// In a lockstep game, a few dots show which way the player's actor will aim, right away, as its arms only follow once the input gets through to the simulation.
+	// They're scaled up with the interface, around the actor's eyes.
+	if (Vector aimDirection; GetPredictedAimDirection(PoS, aimDirection)) {
+		Vector eyeScenePos = m_ControlledActor[PoS]->GetEyePos();
+		Vector eyePos = eyeScenePos - g_FrameMan.GetUITargetPosFor(pTargetBitmap, eyeScenePos, targetPos);
+		BITMAP* aimBitmap = g_FrameMan.GetUIBitmapFor(pTargetBitmap);
+		for (int dot = 0; dot < 3; ++dot) {
+			Vector dotPos = eyePos + aimDirection * static_cast<float>(28 + dot * 9);
+			circlefill(aimBitmap, dotPos.GetFloorIntX(), dotPos.GetFloorIntY(), dot == 2 ? 1 : 0, g_WhiteColor);
 		}
 	}
 

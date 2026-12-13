@@ -196,6 +196,11 @@ namespace RTE {
 		/// @param whichScreen Which screen's GUI to draw onto the bitmap.
 		virtual void DrawGUI(BITMAP* targetBitmap, const Vector& targetPos = Vector(), int whichScreen = 0) {}
 
+		/// Gets how far a screen's view should go ahead of where the simulation has it, to show a lockstep game's player where they're aiming before their input gets through to the simulation.
+		/// @param screen Which screen.
+		/// @return How far ahead the view should go.
+		virtual Vector GetPredictedViewLead(int screen) const { return Vector(); }
+
 		/// Draws this Activity's current graphical representation to a BITMAP of choice. This includes all game-related graphics.
 		/// @param targetBitmap A pointer to a BITMAP to draw on.
 		/// @param targetPos The absolute position of the target bitmap's upper left corner in the scene.

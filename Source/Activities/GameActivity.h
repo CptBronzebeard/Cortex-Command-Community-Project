@@ -339,6 +339,14 @@ namespace RTE {
 		/// @param which Which screen's GUI to draw onto the bitmap. (default: 0)
 		void DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos = Vector(), int which = 0) override;
 
+		Vector GetPredictedViewLead(int screen) const override;
+
+		/// Gets which way a lockstep game's player's actor will aim, from the input they gave that hasn't got through to the simulation yet, for showing it ahead of time.
+		/// @param player The player.
+		/// @param direction Filled in with the direction, of length 1.
+		/// @return Whether there's an aim to show ahead of time.
+		bool GetPredictedAimDirection(int player, Vector& direction) const;
+
 		/// Draws this ActivityMan's current graphical representation to a
 		/// BITMAP of choice. This includes all game-related graphics.
 		/// @param pTargetBitmap A pointer to a BITMAP to draw on. OWNERSHIP IS NOT TRANSFERRED!

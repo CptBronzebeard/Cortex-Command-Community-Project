@@ -28,6 +28,7 @@
 #include <sstream>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -459,6 +460,8 @@ namespace {
 	constexpr double c_InputDelayLeewayMS = 40.0; //!< What's added to a machine's ping to work out its input delay: up to a frame on each end before the game gets to the input, and some for the ping varying. With less, the game stutters, waiting on input that's just a little late.
 
 	std::array<int, Players::MaxPlayerCount> s_PlayerInputDelays{}; //!< For the host, each player's input delay. Each machine's input takes as long as its own connection to get to the host, so each gets its own.
+
+	std::optional<PlayerInputFrame> s_LatestLocalInput; //!< The input this machine's player gave most recently, which won't have reached the simulation yet, for showing what it does before it does. See GetPredictionInput().
 
 	int64_t s_GameStartRealTimeMS = -1; //!< When the game started, in real time milliseconds, for saying how fast it went.
 	int64_t s_GameStartSimUpdate = 0; //!< The game's sim update when this machine started playing it, after catching up if it rejoined.
@@ -1249,6 +1252,15 @@ bool LockstepSession::ReadyForNextSimUpdate(bool due) {
 	return ready;
 }
 
+const PlayerInputFrame* LockstepSession::GetPredictionInput(int player) {
+	// Only worth it with input delay enough to feel, which the host's never is.
+	constexpr int minInputDelayToPredict = 2;
+	if (!IsActive() || !s_Started || s_Failed || s_CatchingUp || player != s_LocalPlayer || s_InputDelay < minInputDelayToPredict || !s_LatestLocalInput) {
+		return nullptr;
+	}
+	return &*s_LatestLocalInput;
+}
+
 PlayerInputFrame LockstepSession::GetLocalInput() {
 	if (s_FuzzInput) {
 		return InputReplay::GenerateFuzzInput(s_LocalPlayer);
@@ -1277,7 +1289,8 @@ void LockstepSession::BeginSimUpdate() {
 		s_InputHistory.push_back(frames);
 
 		// This machine's input goes to the sim update the input delay away, by when it'll have got to everyone.
-		s_Input[simUpdate + s_InputDelay].Frames[s_LocalPlayer] = GetLocalInput();
+		s_LatestLocalInput = GetLocalInput();
+		s_Input[simUpdate + s_InputDelay].Frames[s_LocalPlayer] = *s_LatestLocalInput;
 
 		MessageWriter message(LockstepSimUpdateInput);
 		message.Write(simUpdate);
@@ -1287,7 +1300,8 @@ void LockstepSession::BeginSimUpdate() {
 		Send(message, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 	} else if (!s_CatchingUp) {
 		// While catching up, this player's input was decided long ago, so there's none to send.
-		Send(MessageWriter(LockstepInput).Write(simUpdate + s_InputDelay).WriteFrame(GetLocalInput()), s_HostGUID);
+		s_LatestLocalInput = GetLocalInput();
+		Send(MessageWriter(LockstepInput).Write(simUpdate + s_InputDelay).WriteFrame(*s_LatestLocalInput), s_HostGUID);
 	}
 
 	StateHasher inputHasher;

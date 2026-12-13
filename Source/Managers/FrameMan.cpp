@@ -937,7 +937,8 @@ void FrameMan::Draw() {
 
 		AllegroBitmap playerGUIBitmap(GetUIBitmapFor(drawScreenGUI));
 
-		// Update the scene view to line up with a specific screen and then draw it onto the intermediate screen
+		// Update the scene view to line up with a specific screen and then draw it onto the intermediate screen. In a lockstep game, the local player's view goes where they're aiming right away, rather than once their input gets through to the simulation.
+		g_CameraMan.SetViewLead(pActivity ? pActivity->GetPredictedViewLead(screen) : Vector(), screen);
 		g_CameraMan.Update(screen);
 		g_SceneMan.Update(screen);
 

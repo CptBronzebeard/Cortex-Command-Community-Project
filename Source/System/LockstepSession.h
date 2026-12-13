@@ -77,6 +77,12 @@ namespace RTE {
 		/// @return The player of this machine.
 		static int GetLocalPlayer() { return s_LocalPlayer; }
 
+		/// Gets the input this machine's player gave most recently, for showing what it does before it gets through to the simulation, the input delay later, like where they're aiming.
+		/// Only for this machine's player, and only with enough input delay to be worth it.
+		/// @param player The player.
+		/// @return The input, or nullptr if there's nothing to show ahead of time.
+		static const PlayerInputFrame* GetPredictionInput(int player);
+
 		/// Does what's needed at the end of each frame: has a machine that's fallen behind the host catch up, and counts the frame for the statistics given when the game ends, of how smoothly it ran.
 		/// @param simUpdatesRun How many sim updates the frame ran.
 		static void EndFrame(int simUpdatesRun);

@@ -1,4 +1,5 @@
 #include "BuyMenuGUI.h"
+#include "LockstepSession.h"
 
 #include "CameraMan.h"
 #include "WindowMan.h"
@@ -1924,13 +1925,18 @@ void BuyMenuGUI::Draw(BITMAP* drawBitmap) const {
 	AllegroScreen drawScreen(drawBitmap);
 	m_pGUIController->Draw(&drawScreen);
 	if (IsEnabled() && m_pController->IsMouseControlled()) {
+		int mousePosX;
+		int mousePosY;
+		m_pGUIInput->GetMousePosition(&mousePosX, &mousePosY);
+		// In a lockstep game, the cursor is shown where the player has moved the mouse, before that gets through to the simulation.
+		if (const PlayerInputFrame* predictedInput = LockstepSession::GetPredictionInput(m_pController->GetPlayer())) {
+			mousePosX = predictedInput->GUIMousePosition.GetFloorIntX();
+			mousePosY = predictedInput->GUIMousePosition.GetFloorIntY();
+		}
 		if (g_SettingsMan.FactionBuyMenuThemeCursorsDisabled()) {
-			int mousePosX;
-			int mousePosY;
-			m_pGUIInput->GetMousePosition(&mousePosX, &mousePosY);
 			draw_sprite(drawBitmap, s_pCursor, mousePosX, mousePosY);
 		} else {
-			m_pGUIController->DrawMouse(&drawScreen);
+			m_pGUIController->DrawMouse(&drawScreen, mousePosX, mousePosY);
 		}
 	}
 }

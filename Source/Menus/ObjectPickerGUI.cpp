@@ -1,4 +1,5 @@
 #include "ObjectPickerGUI.h"
+#include "LockstepSession.h"
 
 #include "CameraMan.h"
 #include "WindowMan.h"
@@ -600,13 +601,18 @@ void ObjectPickerGUI::Draw(BITMAP* drawBitmap) const {
 	AllegroScreen drawScreen(drawBitmap);
 	m_GUIControlManager->Draw(&drawScreen);
 	if (IsEnabled() && m_Controller->IsMouseControlled()) {
+		int mousePosX;
+		int mousePosY;
+		m_GUIInput->GetMousePosition(&mousePosX, &mousePosY);
+		// In a lockstep game, the cursor is shown where the player has moved the mouse, before that gets through to the simulation.
+		if (const PlayerInputFrame* predictedInput = LockstepSession::GetPredictionInput(m_Controller->GetPlayer())) {
+			mousePosX = predictedInput->GUIMousePosition.GetFloorIntX();
+			mousePosY = predictedInput->GUIMousePosition.GetFloorIntY();
+		}
 		if (g_SettingsMan.FactionBuyMenuThemeCursorsDisabled()) {
-			int mousePosX;
-			int mousePosY;
-			m_GUIInput->GetMousePosition(&mousePosX, &mousePosY);
 			draw_sprite(drawBitmap, s_Cursor, mousePosX, mousePosY);
 		} else {
-			m_GUIControlManager->DrawMouse(&drawScreen);
+			m_GUIControlManager->DrawMouse(&drawScreen, mousePosX, mousePosY);
 		}
 	}
 }
