@@ -31,11 +31,12 @@
 
 #ifdef __linux__
 #include "Resources/cccp.xpm"
-#include <SDL3_image/SDL_image.h>
-#include <vector>
-#include <iostream>
-#include <cstring>
 #endif
+#include <SDL3_image/SDL_image.h>
+
+#include <cstring>
+#include <iostream>
+#include <vector>
 
 using namespace RTE;
 
@@ -904,7 +905,7 @@ void WindowMan::SaveDebugScreenshots() {
 		for (int y = 0; y < height; ++y) {
 			std::memcpy(static_cast<unsigned char*>(surface->pixels) + static_cast<size_t>(y) * surface->pitch, pixels.data() + static_cast<size_t>(height - 1 - y) * width * 3, static_cast<size_t>(width) * 3);
 		}
-		SDL_SavePNG(surface, screenshot->second.c_str());
+		IMG_SavePNG(surface, screenshot->second.c_str());
 		SDL_DestroySurface(surface);
 		std::cerr << "Saved a screenshot of frame " << frame << " to " << screenshot->second << "." << std::endl;
 		screenshot = screenshots.erase(screenshot);
