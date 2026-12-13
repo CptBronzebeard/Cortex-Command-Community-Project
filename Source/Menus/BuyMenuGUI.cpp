@@ -146,7 +146,7 @@ int BuyMenuGUI::Create(Controller* pController) {
 	}
 
 	// Stretch the invisible root box to fill the screen
-	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_FrameMan.GetSimResX(), g_FrameMan.GetSimResY());
+	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_FrameMan.GetSimUIResX(), g_FrameMan.GetSimUIResY());
 
 	// Make sure we have convenient points to teh containing GUI colleciton boxes that we will manipulate the positions of
 	if (!m_pParentBox) {
@@ -209,7 +209,7 @@ int BuyMenuGUI::Create(Controller* pController) {
 	m_pDeleteButton->SetVisible(false);
 
 	// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
-	int stretchAmount = g_FrameMan.GetSimResY() / 2;
+	int stretchAmount = g_FrameMan.GetSimUIResY() / 2;
 
 	if (!g_FrameMan.GetHSplit()) {
 		m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
@@ -460,7 +460,7 @@ bool BuyMenuGUI::SaveAllLoadoutsToFile() {
 void BuyMenuGUI::SetEnabled(bool enable) {
 	if (enable && m_MenuEnabled != ENABLED && m_MenuEnabled != ENABLING) {
 		// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
-		int stretchAmount = g_FrameMan.GetSimPlayerScreenHeight() - m_pParentBox->GetHeight();
+		int stretchAmount = g_FrameMan.GetSimUIPlayerFrameBufferHeight(-1) - m_pParentBox->GetHeight();
 		if (stretchAmount != 0) {
 			m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
 			m_pShopList->SetSize(m_pShopList->GetWidth(), m_pShopList->GetHeight() + stretchAmount);
@@ -483,7 +483,7 @@ void BuyMenuGUI::SetEnabled(bool enable) {
 		// Move the mouse cursor to the middle of the player's screen
 		int mouseOffX, mouseOffY;
 		m_pGUIInput->GetMouseOffset(mouseOffX, mouseOffY);
-		Vector mousePos(-mouseOffX + (g_FrameMan.GetSimPlayerFrameBufferWidth(m_pController->GetPlayer()) / 2), -mouseOffY + (g_FrameMan.GetSimPlayerFrameBufferHeight(m_pController->GetPlayer()) / 2));
+		Vector mousePos(-mouseOffX + (g_FrameMan.GetSimUIPlayerFrameBufferWidth(m_pController->GetPlayer()) / 2), -mouseOffY + (g_FrameMan.GetSimUIPlayerFrameBufferHeight(m_pController->GetPlayer()) / 2));
 		g_UInputMan.SetMousePos(mousePos, m_pController->GetPlayer());
 
 		// Default focus to the menu button
@@ -769,7 +769,8 @@ void BuyMenuGUI::Update() {
 		}
 
 		m_pParentBox->SetPositionAbs(position.m_X, position.m_Y);
-		g_CameraMan.SetScreenOcclusion(occlusion, g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
+		// The occlusion is in screen pixels, which the interface's are scaled up to.
+		g_CameraMan.SetScreenOcclusion(occlusion * g_WindowMan.GetUIScale(), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
 
 		if (m_pParentBox->GetXPos() >= 0) {
 			m_MenuEnabled = ENABLED;
@@ -783,7 +784,7 @@ void BuyMenuGUI::Update() {
 		if (goProgress > 1.0)
 			goProgress = 1.0;
 		m_pParentBox->SetPositionAbs(m_pParentBox->GetXPos() + std::floor(toGo * goProgress), 0);
-		g_CameraMan.SetScreenOcclusion(Vector(m_pParentBox->GetWidth() + m_pParentBox->GetXPos(), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
+		g_CameraMan.SetScreenOcclusion(Vector(m_pParentBox->GetWidth() + m_pParentBox->GetXPos(), 0) * g_WindowMan.GetUIScale(), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
 		m_pPopupBox->SetVisible(false);
 
 		if (m_pParentBox->GetXPos() <= -m_pParentBox->GetWidth()) {
@@ -1919,6 +1920,7 @@ void BuyMenuGUI::Update() {
 }
 
 void BuyMenuGUI::Draw(BITMAP* drawBitmap) const {
+	drawBitmap = g_FrameMan.GetUIBitmapFor(drawBitmap);
 	AllegroScreen drawScreen(drawBitmap);
 	m_pGUIController->Draw(&drawScreen);
 	if (IsEnabled() && m_pController->IsMouseControlled()) {

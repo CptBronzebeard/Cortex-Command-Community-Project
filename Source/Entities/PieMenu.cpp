@@ -1,6 +1,7 @@
 #include "PieMenu.h"
 
 #include "FrameMan.h"
+#include "WindowMan.h"
 #include "UInputMan.h"
 #include "PresetMan.h"
 #include "SettingsMan.h"
@@ -648,23 +649,31 @@ void PieMenu::Draw(BITMAP* targetBitmap, const Vector& targetPos) const {
 	Vector drawPos;
 	CalculateDrawPosition(targetBitmap, targetPos, drawPos);
 
+	// With the interface scaled up, the pie menu is too. Its background is drawn straight to the screen, scaled around where the pie menu is, and the rest goes to the interface layer.
+	float uiScale = g_FrameMan.DrawsUIScaled(targetBitmap) ? g_WindowMan.GetUIScale() : 1.0F;
+	BITMAP* uiBitmap = g_FrameMan.GetUIBitmapFor(targetBitmap);
+	Vector uiDrawPos = drawPos / uiScale;
+
 	rlZDepth(c_GuiDepth);
 	if (m_EnabledState != EnabledState::Disabled) {
+		g_GLResourceMan.UpdateDynamicBitmap(m_BGBitmap, true);
+		float backgroundWidth = static_cast<float>(m_BGBitmap->w) * uiScale;
+		float backgroundHeight = static_cast<float>(m_BGBitmap->h) * uiScale;
+		Rectangle backgroundDestination{static_cast<float>(drawPos.GetFloorIntX()) - std::floor(backgroundWidth / 2.0F), static_cast<float>(drawPos.GetFloorIntY()) - std::floor(backgroundHeight / 2.0F), backgroundWidth, backgroundHeight};
+		Rectangle backgroundSource{0.0F, 0.0F, static_cast<float>(m_BGBitmap->w), static_cast<float>(m_BGBitmap->h)};
 		if (m_DrawBackgroundTransparent) {
 			g_FrameMan.SetTransTableFromPreset(TransparencyPreset::MoreTrans);
-			g_GLResourceMan.UpdateDynamicBitmap(m_BGBitmap, true);
-			DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_BGBitmap), drawPos.GetFloorIntX() - m_BGBitmap->w / 2, drawPos.GetFloorIntY() - m_BGBitmap->h / 2, {255, 255, 255, g_FrameMan.GetCurrentAlpha()});
+			DrawTexturePro(g_GLResourceMan.GetStaticTextureFromBitmap(m_BGBitmap), backgroundSource, backgroundDestination, {0.0F, 0.0F}, 0.0F, {255, 255, 255, g_FrameMan.GetCurrentAlpha()});
 		} else {
-			g_GLResourceMan.UpdateDynamicBitmap(m_BGBitmap, true);
-			DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_BGBitmap), drawPos.GetFloorIntX() - m_BGBitmap->w / 2, drawPos.GetFloorIntY() - m_BGBitmap->h / 2, {255, 255, 255, 255});
+			DrawTexturePro(g_GLResourceMan.GetStaticTextureFromBitmap(m_BGBitmap), backgroundSource, backgroundDestination, {0.0F, 0.0F}, 0.0F, {255, 255, 255, 255});
 		}
 	}
 	rlZDepth(c_DefaultDrawDepth);
 
 	if (m_EnabledState == EnabledState::Enabled) {
-		DrawPieIcons(targetBitmap, drawPos);
+		DrawPieIcons(uiBitmap, uiDrawPos);
 		if (m_CursorInVisiblePosition) {
-			DrawPieCursorAndPieSliceDescriptions(targetBitmap, drawPos);
+			DrawPieCursorAndPieSliceDescriptions(uiBitmap, uiDrawPos);
 		}
 	}
 

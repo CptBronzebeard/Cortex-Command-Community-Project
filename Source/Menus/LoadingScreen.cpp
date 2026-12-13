@@ -84,15 +84,15 @@ void LoadingScreen::CreateLoadingSplash(int xOffset) {
 }
 
 void LoadingScreen::CreateProgressReportListbox(GUIControlManager* parentControlManager) {
-	dynamic_cast<GUICollectionBox*>(parentControlManager->GetControl("root"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(parentControlManager->GetControl("root"))->SetSize(g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY());
 	GUIListBox* listBox = dynamic_cast<GUIListBox*>(parentControlManager->GetControl("ProgressBox"));
 
 	// Make the box a bit bigger if there's room in higher, HD resolutions.
-	if (g_WindowMan.GetResX() >= c_DefaultResX) {
-		listBox->Resize((g_WindowMan.GetResX() / 3) - 12, listBox->GetHeight());
+	if (g_WindowMan.GetUIResX() >= c_DefaultResX) {
+		listBox->Resize((g_WindowMan.GetUIResX() / 3) - 12, listBox->GetHeight());
 	}
 
-	listBox->SetPositionRel(g_WindowMan.GetResX() - listBox->GetWidth() - 12, (g_WindowMan.GetResY() / 2) - (listBox->GetHeight() / 2));
+	listBox->SetPositionRel(g_WindowMan.GetUIResX() - listBox->GetWidth() - 12, (g_WindowMan.GetUIResY() / 2) - (listBox->GetHeight() / 2));
 	listBox->ClearList();
 
 	if (!m_ProgressListboxBitmap) {

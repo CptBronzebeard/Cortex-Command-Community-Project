@@ -215,10 +215,10 @@ int InventoryMenuGUI::SetupFullOrTransferMode() {
 		s_CursorBitmap = cursorFile.GetAsBitmap();
 	}
 
-	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_FrameMan.GetSimResX(), g_FrameMan.GetSimResY());
+	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_FrameMan.GetSimUIResX(), g_FrameMan.GetSimUIResY());
 
 	m_GUITopLevelBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("CollectionBox_InventoryMenuGUI"));
-	m_GUITopLevelBox->SetPositionAbs(g_FrameMan.GetSimPlayerFrameBufferWidth(m_MenuController->GetPlayer()), 0);
+	m_GUITopLevelBox->SetPositionAbs(g_FrameMan.GetSimUIPlayerFrameBufferWidth(m_MenuController->GetPlayer()), 0);
 	m_GUITopLevelBoxFullSize.SetXY(static_cast<float>(m_GUITopLevelBox->GetWidth()), static_cast<float>(m_GUITopLevelBox->GetHeight()));
 	m_GUIInformationText = dynamic_cast<GUILabel*>(m_GUIControlManager->GetControl("Label_InformationText"));
 	m_GUIInformationToggleButton = dynamic_cast<GUIButton*>(m_GUIControlManager->GetControl("Button_InformationToggle"));
@@ -386,21 +386,24 @@ void InventoryMenuGUI::Update() {
 
 void InventoryMenuGUI::Draw(BITMAP* targetBitmap, const Vector& targetPos) const {
 	Vector drawPos = m_CenterPos - targetPos;
+	// With the interface scaled up, the menu is too, around where it'd otherwise be.
+	float uiScale = g_FrameMan.DrawsUIScaled(targetBitmap) ? g_WindowMan.GetUIScale() : 1.0F;
 
 	switch (m_MenuMode) {
 		case MenuMode::Carousel:
 			if (!m_InventoryActor || (m_InventoryActor->IsInventoryEmpty() && m_InventoryActorEquippedItems.empty() && m_EnabledState != EnabledState::Disabling)) {
 				return;
 			}
-			drawPos -= Vector(0, c_CarouselMenuVerticalOffset + c_CarouselBoxMaxSize.GetY() * 0.5F);
-			DrawCarouselMode(targetBitmap, drawPos);
+			drawPos -= Vector(0, (c_CarouselMenuVerticalOffset + c_CarouselBoxMaxSize.GetY() * 0.5F) * uiScale);
+			DrawCarouselMode(targetBitmap, drawPos, uiScale);
 			break;
 		case MenuMode::Full:
 			if (!m_InventoryActor) {
 				return;
 			}
+			drawPos /= uiScale;
 			drawPos -= Vector((m_GUITopLevelBoxFullSize.GetX() - static_cast<float>(m_GUIInventoryItemsScrollbar->IsEnabled() ? m_GUIInventoryItemsScrollbar->GetWidth() : 0)) / 2.0F, m_GUITopLevelBoxFullSize.GetY() + c_FullMenuVerticalOffset);
-			DrawFullMode(targetBitmap, drawPos);
+			DrawFullMode(g_FrameMan.GetUIBitmapFor(targetBitmap), drawPos);
 			break;
 		case MenuMode::Transfer:
 			break;
@@ -1312,7 +1315,7 @@ void InventoryMenuGUI::DropSelectedItem(const Vector* dropDirection) {
 	m_GUIDropButton->OnLoseFocus();
 }
 
-void InventoryMenuGUI::DrawCarouselMode(BITMAP* targetBitmap, const Vector& drawPos) const {
+void InventoryMenuGUI::DrawCarouselMode(BITMAP* targetBitmap, const Vector& drawPos, float scale) const {
 	clear_to_color(m_CarouselBitmap.get(), g_MaskColor);
 	clear_to_color(m_CarouselBGBitmap.get(), g_MaskColor);
 	AllegroBitmap carouselAllegroBitmap(m_CarouselBitmap.get());
@@ -1348,20 +1351,25 @@ void InventoryMenuGUI::DrawCarouselMode(BITMAP* targetBitmap, const Vector& draw
 
 	bool hasDrawnAtLeastOnce = false;
 	std::list<IntRect> wrappedRectangles;
-	g_SceneMan.WrapRect(IntRect(drawPos.GetFloorIntX(), drawPos.GetFloorIntY(), drawPos.GetFloorIntX() + m_CarouselBitmap->w, drawPos.GetFloorIntY() + m_CarouselBitmap->h), wrappedRectangles);
+	int scaledWidth = static_cast<int>(static_cast<float>(m_CarouselBitmap->w) * scale);
+	int scaledHeight = static_cast<int>(static_cast<float>(m_CarouselBitmap->h) * scale);
+	g_SceneMan.WrapRect(IntRect(drawPos.GetFloorIntX(), drawPos.GetFloorIntY(), drawPos.GetFloorIntX() + scaledWidth, drawPos.GetFloorIntY() + scaledHeight), wrappedRectangles);
+	// The carousel is drawn straight to the screen, scaled up with the interface.
+	auto drawScaled = [scaledWidth, scaledHeight](BITMAP* bitmap, const IntRect& rectangle, unsigned char alpha) {
+		DrawTexturePro(g_GLResourceMan.GetStaticTextureFromBitmap(bitmap), {0.0F, 0.0F, static_cast<float>(bitmap->w), static_cast<float>(bitmap->h)}, {static_cast<float>(rectangle.m_Left - scaledWidth / 2), static_cast<float>(rectangle.m_Top - scaledHeight / 2), static_cast<float>(scaledWidth), static_cast<float>(scaledHeight)}, {0.0F, 0.0F}, 0.0F, {255, 255, 255, alpha});
+	};
 	for (const IntRect& wrappedRectangle: wrappedRectangles) {
 		g_GLResourceMan.UpdateDynamicBitmap(m_CarouselBGBitmap.get(), true);
 		g_GLResourceMan.UpdateDynamicBitmap(m_CarouselBitmap.get(), true);
 		if (m_CarouselBackgroundTransparent) {
 			g_FrameMan.SetTransTableFromPreset(TransparencyPreset::MoreTrans);
-			DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_CarouselBGBitmap.get()), wrappedRectangle.m_Left - m_CarouselBGBitmap->w / 2, wrappedRectangle.m_Top - m_CarouselBGBitmap->h / 2, {255, 255, 255, 75});
-			DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_CarouselBitmap.get()), wrappedRectangle.m_Left - m_CarouselBitmap->w / 2, wrappedRectangle.m_Top - m_CarouselBitmap->h / 2, {255, 255, 255, 255});
+			drawScaled(m_CarouselBGBitmap.get(), wrappedRectangle, 75);
+			drawScaled(m_CarouselBitmap.get(), wrappedRectangle, 255);
 		} else {
 			if (!hasDrawnAtLeastOnce) {
-				
 				draw_sprite(m_CarouselBGBitmap.get(), m_CarouselBitmap.get(), 0, 0);
 			}
-			DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_CarouselBGBitmap.get()), wrappedRectangle.m_Left - m_CarouselBGBitmap->w / 2, wrappedRectangle.m_Top - m_CarouselBGBitmap->h / 2, {255, 255, 255, 255});
+			drawScaled(m_CarouselBGBitmap.get(), wrappedRectangle, 255);
 		}
 		hasDrawnAtLeastOnce = true;
 	}

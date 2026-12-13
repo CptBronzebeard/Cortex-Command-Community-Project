@@ -4,6 +4,7 @@
 #include "glm/fwd.hpp"
 #include "glad/gl.h"
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -97,6 +98,32 @@ namespace RTE {
 		/// @return What multiple the game resolution is currently sized at.
 		float GetResMultiplier() const { return m_ResMultiplier; }
 
+		/// Gets the interface scale set in the settings, how many times bigger than the game resolution menus, the HUD and text are drawn.
+		/// @return The interface scale set in the settings.
+		float GetUIScaleSetting() const { return m_UIScale; }
+
+		/// Changes the interface scale, remaking everything laid out at the interface resolution, as changing the resolution does.
+		/// @param scale The interface scale.
+		void ChangeUIScale(float scale);
+
+		/// Scales the ImGui windows, like the lockstep multiplayer one, which are drawn in window pixels, with the resolution multiplier and the interface scale.
+		void UpdateImGuiScale() const;
+
+		/// Gets the interface scale in use: the one set, as far as the interface still fits the game resolution at it.
+		/// In a lockstep game the simulation lays its menus out for the default resolution, the same on every machine, so they have to fit too.
+		/// @param resX The game resolution's width, or the current one if not given.
+		/// @param resY The game resolution's height, or the current one if not given.
+		/// @return The interface scale in use.
+		float GetUIScale(int resX = 0, int resY = 0) const;
+
+		/// Gets the width of the resolution menus, the HUD and text are laid out at, before being scaled up to the game resolution by the interface scale.
+		/// @return The interface resolution's width.
+		int GetUIResX() const { return static_cast<int>(static_cast<float>(m_ResX) / GetUIScale()); }
+
+		/// Gets the height of the resolution menus, the HUD and text are laid out at, before being scaled up to the game resolution by the interface scale.
+		/// @return The interface resolution's height.
+		int GetUIResY() const { return static_cast<int>(static_cast<float>(m_ResY) / GetUIScale()); }
+
 		/// Gets whether VSync is enabled.
 		/// @return Whether VSync is enabled.
 		bool GetVSyncEnabled() const { return m_EnableVSync; }
@@ -187,6 +214,9 @@ namespace RTE {
 		/// Copies the BackBuffer32 content to GPU and shows it on screen.
 		void UploadFrame();
 
+		/// Saves screenshots of the window, if asked to with the CCCP_SCREENSHOT environment variable, for testing.
+		void SaveDebugScreenshots();
+
 		void Present();
 #pragma endregion
 
@@ -232,6 +262,7 @@ namespace RTE {
 		int m_ResX; //!< Game window width.
 		int m_ResY; //!< Game window height.
 		float m_ResMultiplier; //!< The number of times the game window and image should be multiplied and stretched across for better visibility.
+		float m_UIScale = 1.0F; //!< The interface scale set in the settings. See GetUIScale().
 		float m_MaxResMultiplier; //!< The maximum resolution multiplier before the game starts breaking.
 
 		bool m_Fullscreen; //!< Whether the game window is currently in fullscreen.

@@ -53,12 +53,32 @@ int FrameMan::GetSimPlayerFrameBufferHeight(int player) const {
 	return SimulationMustBeDeterministic() ? c_DefaultResY : GetPlayerFrameBufferHeight(player);
 }
 
-int FrameMan::GetSimResX() const {
-	return SimulationMustBeDeterministic() ? c_DefaultResX : g_WindowMan.GetResX();
+int FrameMan::GetUIPlayerFrameBufferWidth(int player) const {
+	return GetPlayerFrameBufferWidth(player) * g_WindowMan.GetUIResX() / g_WindowMan.GetResX();
 }
 
-int FrameMan::GetSimResY() const {
-	return SimulationMustBeDeterministic() ? c_DefaultResY : g_WindowMan.GetResY();
+int FrameMan::GetUIPlayerFrameBufferHeight(int player) const {
+	return GetPlayerFrameBufferHeight(player) * g_WindowMan.GetUIResY() / g_WindowMan.GetResY();
+}
+
+int FrameMan::GetSimUIPlayerFrameBufferWidth(int player) const {
+	return SimulationMustBeDeterministic() ? c_DefaultResX : GetUIPlayerFrameBufferWidth(player);
+}
+
+int FrameMan::GetSimUIPlayerFrameBufferHeight(int player) const {
+	return SimulationMustBeDeterministic() ? c_DefaultResY : GetUIPlayerFrameBufferHeight(player);
+}
+
+int FrameMan::GetSimUIResX() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResX : g_WindowMan.GetUIResX();
+}
+
+int FrameMan::GetSimUIResY() const {
+	return SimulationMustBeDeterministic() ? c_DefaultResY : g_WindowMan.GetUIResY();
+}
+
+Vector FrameMan::GetUITargetPosFor(const BITMAP* screenBitmap, const Vector& anchor, const Vector& targetPos) const {
+	return DrawsUIScaled(screenBitmap) ? anchor - ((anchor - targetPos) / g_WindowMan.GetUIScale()) : targetPos;
 }
 
 void BitmapDeleter::operator()(BITMAP* bitmap) const { destroy_bitmap(bitmap); }
@@ -157,14 +177,22 @@ int FrameMan::CreateBackBuffers() {
 	m_BackBuffer8 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(8, resX, resY));
 	ClearBackBuffer8();
 
-	// Create the post-processing buffer, it'll be used for glow effects etc
-	m_BackBuffer32 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(c_BPP, resX, resY));
+	// The interface layer, which menus and the console are drawn to. It's at the interface resolution, and gets scaled up to the game resolution when put on screen.
+	m_BackBuffer32 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(c_BPP, g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY()));
 	ClearBackBuffer32();
 
 	m_BackBuffer = std::make_unique<RenderTarget>(FloatRect(0, 0, resX, resY), FloatRect(0, 0, resX, resY));
 
-	m_OverlayBitmap32 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(c_BPP, resX, resY));
+	m_OverlayBitmap32 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(c_BPP, g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY()));
 	clear_to_color(m_OverlayBitmap32.get(), 0);
+
+	// The in-game interface only needs a layer of its own to be scaled up from.
+	if (g_WindowMan.GetUIResX() < resX || g_WindowMan.GetUIResY() < resY) {
+		m_UIBuffer8 = std::unique_ptr<BITMAP, BitmapDeleter>(create_bitmap_ex(8, g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY()));
+		clear_to_color(m_UIBuffer8.get(), ColorKeys::g_MaskColor);
+	} else {
+		m_UIBuffer8.reset();
+	}
 
 	m_PlayerScreenWidth = m_BackBuffer8->w;
 	m_PlayerScreenHeight = m_BackBuffer8->h;
@@ -856,6 +884,10 @@ void FrameMan::Draw() {
 
 	const Activity* pActivity = g_ActivityMan.GetActivity();
 
+	if (m_UIBuffer8) {
+		clear_to_color(m_UIBuffer8.get(), ColorKeys::g_MaskColor);
+	}
+
 	// In a lockstep game, this machine shows its own player's screen. A joining machine only learns which player it is when the host welcomes it, which can be after the activity started, so this follows it.
 	if (LockstepSession::IsActive() && pActivity) {
 		if (int localScreen = pActivity->ScreenOfPlayer(LockstepSession::GetLocalPlayer()); localScreen >= 0) {
@@ -886,7 +918,24 @@ void FrameMan::Draw() {
 		// If in online multiplayer mode clear to mask color otherwise the scene background layers will get drawn over.
 		clear_to_color(drawScreen, 0);
 
-		AllegroBitmap playerGUIBitmap(drawScreenGUI);
+		// The position of the current draw screen on the backbuffer
+		Vector screenOffset;
+
+		// If we are dealing with split screens, then deal with the fact that we need to draw the player screens to different locations on the final buffer
+		if (screenCount > 1) {
+			UpdateScreenOffsetForSplitScreen(playerScreen, screenOffset);
+		}
+
+		// The interface drawn to this screen goes to its part of the interface layer, if the interface is scaled up.
+		if (m_UIBuffer8) {
+			float uiScale = g_WindowMan.GetUIScale();
+			int uiX = std::min(static_cast<int>(screenOffset.GetX() / uiScale), m_UIBuffer8->w - 1);
+			int uiY = std::min(static_cast<int>(screenOffset.GetY() / uiScale), m_UIBuffer8->h - 1);
+			m_ScreenUIBitmap = std::unique_ptr<BITMAP, BitmapDeleter>(create_sub_bitmap(m_UIBuffer8.get(), uiX, uiY, std::min(static_cast<int>(static_cast<float>(drawScreen->w) / uiScale), m_UIBuffer8->w - uiX), std::min(static_cast<int>(static_cast<float>(drawScreen->h) / uiScale), m_UIBuffer8->h - uiY)));
+			m_ScreenGUIBitmap = drawScreenGUI;
+		}
+
+		AllegroBitmap playerGUIBitmap(GetUIBitmapFor(drawScreenGUI));
 
 		// Update the scene view to line up with a specific screen and then draw it onto the intermediate screen
 		g_CameraMan.Update(screen);
@@ -919,14 +968,8 @@ void FrameMan::Draw() {
 		set_clip_state(drawScreen, 1);
 
 		DrawScreenText(screen, playerGUIBitmap);
-
-		// The position of the current draw screen on the backbuffer
-		Vector screenOffset;
-
-		// If we are dealing with split screens, then deal with the fact that we need to draw the player screens to different locations on the final buffer
-		if (screenCount > 1) {
-			UpdateScreenOffsetForSplitScreen(playerScreen, screenOffset);
-		}
+		m_ScreenGUIBitmap = nullptr;
+		m_ScreenUIBitmap.reset();
 
 		DrawScreenFlash(screen, drawScreenGUI);
 
@@ -960,8 +1003,9 @@ void FrameMan::Draw() {
 
 	// In a lockstep game, say what the game is waiting on, like players joining or another machine's input, so it doesn't just look frozen.
 	if (std::string statusText = LockstepSession::GetStatusText(); !statusText.empty()) {
-		AllegroBitmap backBufferGUIBitmap(m_BackBuffer8.get());
-		GetLargeFont()->DrawAligned(&backBufferGUIBitmap, m_BackBuffer8->w / 2, (m_BackBuffer8->h / 2) + 40, statusText, GUIFont::Centre);
+		BITMAP* statusBitmap = m_UIBuffer8 ? m_UIBuffer8.get() : m_BackBuffer8.get();
+		AllegroBitmap backBufferGUIBitmap(statusBitmap);
+		GetLargeFont()->DrawAligned(&backBufferGUIBitmap, statusBitmap->w / 2, (statusBitmap->h / 2) + 40, statusText, GUIFont::Centre);
 	}
 
 	rlEnableDepthTest();
@@ -973,6 +1017,11 @@ void FrameMan::Draw() {
 	backgroundShader.SetInt("drawMasked", 1);
 	m_BackBuffer->Begin(false);
 	DrawTexture(g_GLResourceMan.GetStaticTextureFromBitmap(m_BackBuffer8.get()), 0.0f, 0.0f, {255, 255, 255, 255});
+	// The in-game interface goes over the game, scaled up to it.
+	if (m_UIBuffer8) {
+		g_GLResourceMan.UpdateDynamicBitmap(m_UIBuffer8.get(), true);
+		DrawTexturePro(g_GLResourceMan.GetStaticTextureFromBitmap(m_UIBuffer8.get()), {0.0F, 0.0F, static_cast<float>(m_UIBuffer8->w), static_cast<float>(m_UIBuffer8->h)}, {0.0F, 0.0F, static_cast<float>(m_BackBuffer8->w), static_cast<float>(m_BackBuffer8->h)}, {0.0F, 0.0F}, 0.0F, {255, 255, 255, 255});
+	}
 	m_BackBuffer->End();
 	backgroundShader.End();
 	rlZDepth(0);
@@ -997,14 +1046,15 @@ void FrameMan::DrawScreenText(int playerScreen, AllegroBitmap playerGUIBitmap) {
 		textPosY += 12;
 
 		if (!m_ScreenText[playerScreen].empty()) {
-			int bufferOrScreenWidth = GetPlayerScreenWidth();
-			int bufferOrScreenHeight = GetPlayerScreenHeight();
+			// The text's drawn to the screen's part of the interface layer, if the interface is scaled up.
+			int bufferOrScreenWidth = playerGUIBitmap.GetWidth();
+			int bufferOrScreenHeight = playerGUIBitmap.GetHeight();
 
 			if (m_TextCentered[playerScreen]) {
 				textPosY = (bufferOrScreenHeight / 2) - 52;
 			}
 
-			int screenOcclusionOffsetX = g_CameraMan.GetScreenOcclusion(playerScreen).GetRoundIntX();
+			int screenOcclusionOffsetX = static_cast<int>(g_CameraMan.GetScreenOcclusion(playerScreen).GetX() * static_cast<float>(bufferOrScreenWidth) / static_cast<float>(GetPlayerScreenWidth()));
 			// If there's really no room to offset the text into, then don't
 			if (GetPlayerScreenWidth() <= g_WindowMan.GetResX() / 2) {
 				screenOcclusionOffsetX = 0;
@@ -1022,14 +1072,14 @@ void FrameMan::DrawScreenText(int playerScreen, AllegroBitmap playerGUIBitmap) {
 		// Draw info text when in MOID or material layer draw mode
 		switch (g_SceneMan.GetLayerDrawMode()) {
 			case g_LayerTerrainMatter:
-				GetSmallFont()->DrawAligned(&playerGUIBitmap, GetPlayerScreenWidth() / 2, GetPlayerScreenHeight() - 12, "Viewing terrain material layer\nHit Ctrl+M to cycle modes", GUIFont::Centre, GUIFont::Bottom);
+				GetSmallFont()->DrawAligned(&playerGUIBitmap, playerGUIBitmap.GetWidth() / 2, playerGUIBitmap.GetHeight() - 12, "Viewing terrain material layer\nHit Ctrl+M to cycle modes", GUIFont::Centre, GUIFont::Bottom);
 				break;
 			default:
 				break;
 		}
 	} else {
 		// If superfluous screen (as in a three-player match), make the fourth the Observer one
-		GetLargeFont()->DrawAligned(&playerGUIBitmap, GetPlayerScreenWidth() / 2, textPosY, "- Observer View -", GUIFont::Centre);
+		GetLargeFont()->DrawAligned(&playerGUIBitmap, playerGUIBitmap.GetWidth() / 2, textPosY, "- Observer View -", GUIFont::Centre);
 	}
 }
 

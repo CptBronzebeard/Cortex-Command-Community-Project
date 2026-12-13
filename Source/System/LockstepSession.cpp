@@ -829,7 +829,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			uint32_t protocolVersion = reader.Read<uint32_t>();
 			std::string buildID = reader.ReadString();
 			std::string scenario = reader.ReadString();
-			// The game resolution is sent along, but they can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimResX().
+			// The game resolution is sent along, but they can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimUIResX().
 			static_cast<void>(reader.Read<int32_t>());
 			static_cast<void>(reader.Read<int32_t>());
 			uint64_t rejoinToken = reader.Read<uint64_t>();
@@ -1502,7 +1502,7 @@ int LockstepSession::PollScenarioQuery(ScenarioInfo& info, std::string& error) {
 				} else if (buildID != GetBuildID()) {
 					info.Incompatibility = "The host runs a different build of the game (" + buildID + ", this is " + GetBuildID() + "). Everyone has to play the same release on the same OS.";
 				}
-				// The game resolutions can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimResX().
+				// The game resolutions can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimUIResX().
 				static_cast<void>(resX);
 				static_cast<void>(resY);
 				info.Compatible = info.Incompatibility.empty();

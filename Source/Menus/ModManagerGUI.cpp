@@ -21,10 +21,10 @@ ModManagerGUI::ModManagerGUI(AllegroScreen* guiScreen, GUIInputWrapper* guiInput
 	RTEAssert(m_GUIControlManager->Create(guiScreen, guiInput, "Base.rte/GUIs/Skins/Menus", "MainMenuSubMenuSkin.ini"), "Failed to create GUI Control Manager and load it from Base.rte/GUIs/Skins/Menus/MainMenuSubMenuSkin.ini");
 	m_GUIControlManager->Load("Base.rte/GUIs/ModManagerGUI.ini");
 
-	int rootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / g_WindowMan.GetResMultiplier() : g_WindowMan.GetResX();
+	int rootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / (g_WindowMan.GetResMultiplier() * g_WindowMan.GetUIScale()) : g_WindowMan.GetUIResX();
 
 	GUICollectionBox* rootBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("root"));
-	rootBox->Resize(rootBoxMaxWidth, g_WindowMan.GetResY());
+	rootBox->Resize(rootBoxMaxWidth, g_WindowMan.GetUIResY());
 
 	GUICollectionBox* modManagerMenuBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("CollectionBoxModManager"));
 	modManagerMenuBox->CenterInParent(true, true);

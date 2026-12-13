@@ -66,8 +66,8 @@ void GUIInputWrapper::Update() {
 
 	// Update the mouse position of this GUIInput, based on the SDL mouse vars (which may have been altered by joystick or keyboard input).
 	Vector mousePos = g_UInputMan.GetAbsoluteMousePosition(m_Player);
-	m_MouseX = static_cast<int>(mousePos.GetX() / static_cast<float>(g_WindowMan.GetResMultiplier()));
-	m_MouseY = static_cast<int>(mousePos.GetY() / static_cast<float>(g_WindowMan.GetResMultiplier()));
+	m_MouseX = static_cast<int>(mousePos.GetX() / g_UInputMan.GetGUIToWindowScale());
+	m_MouseY = static_cast<int>(mousePos.GetY() / g_UInputMan.GetGUIToWindowScale());
 }
 
 void GUIInputWrapper::UpdateVirtualInput(const PlayerInputFrame& input) {
@@ -195,7 +195,8 @@ void GUIInputWrapper::UpdateMouseInput() {
 
 void GUIInputWrapper::UpdateKeyJoyMouseInput(float keyElapsedTime) {
 	// TODO Try to not use magic numbers throughout this method.
-	float mouseDenominator = g_WindowMan.GetResMultiplier();
+	// The cursor moves the same number of interface pixels, whatever the interface scale.
+	float mouseDenominator = g_UInputMan.GetGUIToWindowScale();
 	Vector joyKeyDirectional = g_UInputMan.GetMenuDirectional() * 5;
 
 	// See how much to accelerate the joystick input based on how long the stick has been pushed around.
@@ -211,8 +212,8 @@ void GUIInputWrapper::UpdateKeyJoyMouseInput(float keyElapsedTime) {
 	newMousePos.m_Y += joyKeyDirectional.GetY() * static_cast<float>(mouseDenominator) * keyElapsedTime * 15.0F * acceleration;
 
 	// Keep the mouse within the bounds of the screen. Give it a bit of leeway on the right side, to account for the cursor sprite size.
-	newMousePos.m_X = std::clamp(newMousePos.m_X, 0.0F, static_cast<float>(g_WindowMan.GetResX() * mouseDenominator) - 3.0F);
-	newMousePos.m_Y = std::clamp(newMousePos.m_Y, 0.0F, static_cast<float>(g_WindowMan.GetResY() * mouseDenominator) - 3.0F);
+	newMousePos.m_X = std::clamp(newMousePos.m_X, 0.0F, static_cast<float>(g_WindowMan.GetResX() * g_WindowMan.GetResMultiplier()) - 3.0F);
+	newMousePos.m_Y = std::clamp(newMousePos.m_Y, 0.0F, static_cast<float>(g_WindowMan.GetResY() * g_WindowMan.GetResMultiplier()) - 3.0F);
 
 	g_UInputMan.SetAbsoluteMousePosition(newMousePos, m_Player);
 

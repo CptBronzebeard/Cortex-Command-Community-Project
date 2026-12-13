@@ -369,7 +369,8 @@ namespace RTE {
 		/// Draws the InventoryMenuGUI when it's in Carousel MenuMode.
 		/// @param targetBitmap A pointer to a BITMAP to draw on. Generally a screen BITMAP.
 		/// @param drawPos The position at which to draw the carousel.
-		void DrawCarouselMode(BITMAP* targetBitmap, const Vector& drawPos) const;
+		/// @param scale How much bigger to draw it, as the interface is scaled up.
+		void DrawCarouselMode(BITMAP* targetBitmap, const Vector& drawPos, float scale) const;
 
 		/// Draws the InventoryMenuGUI when it's in Full MenuMode.
 		/// @param targetBitmap A pointer to a BITMAP to draw on. Generally a screen BITMAP.

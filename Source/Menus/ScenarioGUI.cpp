@@ -54,10 +54,10 @@ void ScenarioGUI::Create(AllegroScreen* guiScreen, GUIInputWrapper* guiInput) {
 	RTEAssert(m_GUIControlManager->Create(guiScreen, guiInput, "Base.rte/GUIs/Skins/Menus", "MainMenuSubMenuSkin.ini"), "Failed to create GUI Control Manager and load it from Base.rte/GUIs/Skins/Menus/MainMenuSubMenuSkin.ini");
 	m_GUIControlManager->Load("Base.rte/GUIs/ScenarioGUI.ini");
 
-	m_RootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / g_WindowMan.GetResMultiplier() : g_WindowMan.GetResX();
+	m_RootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / (g_WindowMan.GetResMultiplier() * g_WindowMan.GetUIScale()) : g_WindowMan.GetUIResX();
 
 	m_RootBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("root"));
-	m_RootBox->Resize(m_RootBoxMaxWidth, g_WindowMan.GetResY());
+	m_RootBox->Resize(m_RootBoxMaxWidth, g_WindowMan.GetUIResY());
 	m_ActivityConfigBoxRootBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("ConfigRoot"));
 	m_ActivityConfigBoxRootBox->Resize(m_RootBox->GetWidth(), m_RootBox->GetHeight());
 	m_BackToMainButton = dynamic_cast<GUIButton*>(m_GUIControlManager->GetControl("BackToMainButton"));
@@ -266,8 +266,8 @@ void ScenarioGUI::AdjustSitePointOffsetsOnPlanet(const std::vector<Scene*>& scen
 	// Scenes with positions that could wind up on a common display are probably meant to show always.
 	int halfMaxScreenWidth(g_WindowMan.GetMaxResX() / 2);
 	int halfMaxScreenHeight(g_WindowMan.GetMaxResY() / 2);
-	int halfScreenWidth(g_WindowMan.GetResX() / 2);
-	int halfScreenHeight(g_WindowMan.GetResY() / 2);
+	int halfScreenWidth(g_WindowMan.GetUIResX() / 2);
+	int halfScreenHeight(g_WindowMan.GetUIResY() / 2);
 
 	for (Scene* sceneListEntry: sceneList) {
 		Vector sceneLocation(sceneListEntry->GetLocation());
@@ -487,7 +487,7 @@ void ScenarioGUI::UpdateHoveredSitePointLabel(int mouseX, int mouseY) {
 			Vector sceneLabelPos = m_PlanetCenter + Vector(m_HoveredScene->GetLocation() + m_SiteOffsets.at(m_HoveredScene)) - Vector(static_cast<float>(m_SitePointNameLabel->GetWidth() / 2), 0) - Vector(0, static_cast<float>(m_SitePointNameLabel->GetHeight()) * 1.5F);
 			int padding = 5;
 			sceneLabelPos.SetX(static_cast<float>(std::clamp(sceneLabelPos.GetFloorIntX(), padding, m_RootBoxMaxWidth - m_SitePointNameLabel->GetWidth() - padding)));
-			sceneLabelPos.SetY(static_cast<float>(std::clamp(sceneLabelPos.GetFloorIntY(), padding, g_WindowMan.GetResY() - m_SitePointNameLabel->GetHeight() - padding)));
+			sceneLabelPos.SetY(static_cast<float>(std::clamp(sceneLabelPos.GetFloorIntY(), padding, g_WindowMan.GetUIResY() - m_SitePointNameLabel->GetHeight() - padding)));
 			m_SitePointNameLabel->SetPositionAbs(sceneLabelPos.GetFloorIntX(), sceneLabelPos.GetFloorIntY());
 			m_SitePointNameLabel->SetVisible(true);
 		}

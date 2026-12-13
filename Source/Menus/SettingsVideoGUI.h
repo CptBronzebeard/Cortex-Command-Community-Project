@@ -91,6 +91,7 @@ namespace RTE {
 		int m_NewResX; //!< The new resolution width to use when changing resolution.
 		int m_NewResY; //!< The new resolution height to use when changing resolution.
 		float m_NewResMultiplier; //!< How much the new resolution should be upscaled when changing resolution.
+		float m_NewUIScale; //!< The new interface scale.
 		bool m_NewFullscreen; //!< Whether the game will be windowed or fullscreen.
 
 		/// GUI elements that compose the video settings menu screen.
@@ -110,6 +111,7 @@ namespace RTE {
 		GUITextBox* m_CustomResolutionWidthTextBox;
 		GUITextBox* m_CustomResolutionHeightTextBox;
 		GUIComboBox* m_CustomResolutionMultiplierComboBox;
+		GUIComboBox* m_UIScaleComboBox; //!< The interface scales that fit the resolution.
 		GUILabel* m_CustomResolutionMessageLabel;
 		GUIButton* m_CustomResolutionApplyButton;
 		GUICollectionBox* m_ResolutionChangeDialogBox;
@@ -137,6 +139,9 @@ namespace RTE {
 
 		/// Creates Resolution multipliers down to c_DefaultRes.
 		void PopulateResMultplierComboBox();
+
+		/// Fills the interface scale ComboBox with the scales the interface still fits the resolution at.
+		void PopulateUIScaleComboBox();
 
 		/// Remaps the displays to get the new maximum resolution values to update the numeric limits on the custom resolution textboxes.
 		void UpdateCustomResolutionLimits();

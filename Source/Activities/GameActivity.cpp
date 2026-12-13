@@ -809,7 +809,7 @@ int GameActivity::Start() {
 
 		// Draw GO! game start notification, if it's a new game
 		if (m_ActivityState == ActivityState::NotStarted) {
-			m_pBannerYellow[player]->ShowText("GO!", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetPlayerFrameBufferWidth(player), g_FrameMan.GetPlayerFrameBufferHeight(player)), 0.5, 1500, 500);
+			m_pBannerYellow[player]->ShowText("GO!", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetUIPlayerFrameBufferWidth(player), g_FrameMan.GetUIPlayerFrameBufferHeight(player)), 0.5, 1500, 500);
 			g_FrameMan.SetScreenText((player % 2 == 0) ? "Mine Gold and buy more firepower with the funds..." : "...then smash the competing brain to claim victory!", ScreenOfPlayer(player), 0);
 		}
 
@@ -1737,19 +1737,19 @@ void GameActivity::Update() {
 
 			// Player on a winning team
 			if (GetWinnerTeam() == m_Team[player] && !m_pBannerYellow[player]->IsVisible())
-				m_pBannerYellow[player]->ShowText("WIN", GUIBanner::FLYBYRIGHTWARD, 1000, Vector(g_FrameMan.GetPlayerFrameBufferWidth(player), g_FrameMan.GetPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
+				m_pBannerYellow[player]->ShowText("WIN", GUIBanner::FLYBYRIGHTWARD, 1000, Vector(g_FrameMan.GetUIPlayerFrameBufferWidth(player), g_FrameMan.GetUIPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
 
 			// Loser player
 			if (GetWinnerTeam() != m_Team[player] && !m_pBannerRed[player]->IsVisible())
-				m_pBannerRed[player]->ShowText("FAIL", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetPlayerFrameBufferWidth(player), g_FrameMan.GetPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
+				m_pBannerRed[player]->ShowText("FAIL", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetUIPlayerFrameBufferWidth(player), g_FrameMan.GetUIPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
 		}
 		// If a player had a brain that is now dead, but his team is not yet done, show the dead banner on his screen
 		else if (m_ActivityState != ActivityState::Editing && m_ActivityState != ActivityState::Starting && m_HadBrain[player] && !m_Brain[player] && !m_pBannerRed[player]->IsVisible()) {
 			// If repeated too many times, just let the banner stop at showing and not cycle
 			if (m_BannerRepeats[player]++ < 6)
-				m_pBannerRed[player]->ShowText("DEAD", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetPlayerFrameBufferWidth(player), g_FrameMan.GetPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
+				m_pBannerRed[player]->ShowText("DEAD", GUIBanner::FLYBYLEFTWARD, 1000, Vector(g_FrameMan.GetUIPlayerFrameBufferWidth(player), g_FrameMan.GetUIPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
 			else
-				m_pBannerRed[player]->ShowText("DEAD", GUIBanner::FLYBYLEFTWARD, -1, Vector(g_FrameMan.GetPlayerFrameBufferWidth(player), g_FrameMan.GetPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
+				m_pBannerRed[player]->ShowText("DEAD", GUIBanner::FLYBYLEFTWARD, -1, Vector(g_FrameMan.GetUIPlayerFrameBufferWidth(player), g_FrameMan.GetUIPlayerFrameBufferHeight(player)), 0.5, 1500, 400);
 		}
 
 		///////////////////////////////////////
@@ -2024,13 +2024,18 @@ void GameActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int w
 		}
 	}
 
+	// The HUD along the top of the screen goes to the interface layer, if the interface is scaled up. The occlusion is in screen pixels.
+	BITMAP* uiBitmap = g_FrameMan.GetUIBitmapFor(pTargetBitmap);
+	AllegroBitmap uiBitmapInt(uiBitmap);
+	int uiOcclusionX = static_cast<int>(g_CameraMan.GetScreenOcclusion(which).m_X * static_cast<float>(uiBitmap->w) / static_cast<float>(pTargetBitmap->w));
+
 	// Team Icon up in the top left corner
 	const Icon* pIcon = GetTeamIcon(m_Team[PoS]);
 	if (pIcon)
-		draw_sprite(pTargetBitmap, pIcon->GetBitmaps8()[0], MAX(2, g_CameraMan.GetScreenOcclusion(which).m_X + 2), 2);
+		draw_sprite(uiBitmap, pIcon->GetBitmaps8()[0], MAX(2, uiOcclusionX + 2), 2);
 	// Gold
 	std::snprintf(str, sizeof(str), "%c Funds: %.10g oz", TeamFundsChanged(which) ? -57 : -58, std::floor(GetTeamFunds(m_Team[PoS])));
-	g_FrameMan.GetLargeFont()->DrawAligned(&pBitmapInt, MAX(16, g_CameraMan.GetScreenOcclusion(which).m_X + 16), yTextPos, str, GUIFont::Left);
+	g_FrameMan.GetLargeFont()->DrawAligned(&uiBitmapInt, MAX(16, uiOcclusionX + 16), yTextPos, str, GUIFont::Left);
 	/* Not applicable anymore to the 4-team games
 	    // Body losses
 	    std::snprintf(str, sizeof(str), "%c Losses: %c%i %c%i", -39, -62, GetTeamDeathCount(Teams::TeamOne), -59, GetTeamDeathCount(Teams::TeamTwo));
@@ -2043,7 +2048,7 @@ void GameActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int w
 		if (m_GameTimer.GetElapsedRealTimeS() > 4 || m_GameTimer.AlternateReal(150) || GetHumanCount() < 2) {
 			pIcon = g_UInputMan.GetSchemeIcon(PoS);
 			if (pIcon) {
-				draw_sprite(pTargetBitmap, pIcon->GetBitmaps8()[0], MIN(pTargetBitmap->w - pIcon->GetBitmaps8()[0]->w - 2, pTargetBitmap->w - pIcon->GetBitmaps8()[0]->w - 2 + g_CameraMan.GetScreenOcclusion(which).m_X), yTextPos);
+				draw_sprite(uiBitmap, pIcon->GetBitmaps8()[0], MIN(uiBitmap->w - pIcon->GetBitmaps8()[0]->w - 2, uiBitmap->w - pIcon->GetBitmaps8()[0]->w - 2 + uiOcclusionX), yTextPos);
 				// TODO: make a black Activity intro screen, saying "Player X, press any key/button to show that you are ready!, and display their controller icon, then fade into the scene"
 				//                stretch_sprite(pTargetBitmap, pIcon->GetBitmaps8()[0], 10, 10, pIcon->GetBitmaps8()[0]->w * 4, pIcon->GetBitmaps8()[0]->h * 4);
 			}
@@ -2199,8 +2204,8 @@ void GameActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int w
 		m_pEditorGUI[PoS]->Draw(pTargetBitmap, targetPos);
 
 	// Draw Banners
-	m_pBannerRed[PoS]->Draw(pTargetBitmap);
-	m_pBannerYellow[PoS]->Draw(pTargetBitmap);
+	m_pBannerRed[PoS]->Draw(g_FrameMan.GetUIBitmapFor(pTargetBitmap));
+	m_pBannerYellow[PoS]->Draw(g_FrameMan.GetUIBitmapFor(pTargetBitmap));
 }
 
 void GameActivity::Draw(BITMAP* pTargetBitmap, const Vector& targetPos) {

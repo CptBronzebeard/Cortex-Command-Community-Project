@@ -64,7 +64,7 @@ int ConsoleMan::Initialize() {
 	m_GUIControlManager->EnableMouse(false);
 
 	// Stretch the invisible root box to fill the screen
-	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("base"))->SetSize(g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY());
 
 	if (!m_ParentBox) {
 		m_ParentBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("ConsoleGUIBox"));
@@ -132,7 +132,7 @@ void ConsoleMan::SetConsoleScreenSize(float screenRatio) {
 		return;
 	}
 
-	m_ParentBox->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY() * m_ConsoleScreenRatio);
+	m_ParentBox->SetSize(g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY() * m_ConsoleScreenRatio);
 	m_ConsoleText->SetSize(m_ParentBox->GetWidth() - 4, m_ParentBox->GetHeight() - m_InputTextBox->GetHeight() - 2);
 	m_ConsoleTextMaxNumLines = 5 + (m_ConsoleText->GetHeight() / m_GUIControlManager->GetSkin()->GetFont("FontSmall.png")->GetFontHeight());
 	m_InputTextBox->SetPositionRel(m_InputTextBox->GetRelXPos(), m_ConsoleText->GetHeight());

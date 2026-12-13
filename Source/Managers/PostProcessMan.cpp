@@ -109,8 +109,8 @@ void PostProcessMan::CreateGLBackBuffers() {
 	GL_CHECK(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
 	UpdatePalette();
 
-	m_BlitFramebuffer = std::make_unique<RenderTarget>(FloatRect(0, 0 ,g_FrameMan.GetBackBuffer32()->w, g_FrameMan.GetBackBuffer32()->h), FloatRect(0, 0 ,g_FrameMan.GetBackBuffer32()->w, g_FrameMan.GetBackBuffer32()->h));
-	m_PostProcessFramebuffer = std::make_unique<RenderTarget>(FloatRect(0, 0 ,g_FrameMan.GetBackBuffer32()->w, g_FrameMan.GetBackBuffer32()->h), FloatRect(0, 0 ,g_FrameMan.GetBackBuffer32()->w, g_FrameMan.GetBackBuffer32()->h));
+	m_BlitFramebuffer = std::make_unique<RenderTarget>(FloatRect(0, 0, g_WindowMan.GetResX(), g_WindowMan.GetResY()), FloatRect(0, 0, g_WindowMan.GetResX(), g_WindowMan.GetResY()));
+	m_PostProcessFramebuffer = std::make_unique<RenderTarget>(FloatRect(0, 0, g_WindowMan.GetResX(), g_WindowMan.GetResY()), FloatRect(0, 0, g_WindowMan.GetResX(), g_WindowMan.GetResY()));
 
 	GL_CHECK(glActiveTexture(GL_TEXTURE0));
 	m_ProjectionMatrix = std::make_unique<glm::mat4>(glm::ortho(0.0F, static_cast<float>(g_WindowMan.GetResX()), 0.0F, static_cast<float>(g_WindowMan.GetResY()), -1.0F, 1.0F));

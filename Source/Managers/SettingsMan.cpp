@@ -127,6 +127,7 @@ int SettingsMan::ReadProperty(const std::string_view& propName, Reader& reader) 
 	MatchProperty("ResolutionX", { reader >> g_WindowMan.m_ResX; });
 	MatchProperty("ResolutionY", { reader >> g_WindowMan.m_ResY; });
 	MatchProperty("ResolutionMultiplier", { reader >> g_WindowMan.m_ResMultiplier; });
+	MatchProperty("InterfaceScale", { reader >> g_WindowMan.m_UIScale; });
 	MatchProperty("EnableVSync", { reader >> g_WindowMan.m_EnableVSync; });
 	MatchProperty("Fullscreen", { reader >> g_WindowMan.m_Fullscreen; });
 	MatchProperty("UseMultiDisplays", { reader >> g_WindowMan.m_UseMultiDisplays; });
@@ -241,6 +242,7 @@ int SettingsMan::Save(Writer& writer) const {
 	writer.NewPropertyWithValue("ResolutionX", g_WindowMan.m_ResX);
 	writer.NewPropertyWithValue("ResolutionY", g_WindowMan.m_ResY);
 	writer.NewPropertyWithValue("ResolutionMultiplier", g_WindowMan.m_ResMultiplier);
+	writer.NewPropertyWithValue("InterfaceScale", g_WindowMan.m_UIScale);
 	writer.NewPropertyWithValue("Fullscreen", g_WindowMan.m_Fullscreen);
 	writer.NewPropertyWithValue("EnableVSync", g_WindowMan.m_EnableVSync);
 	writer.NewPropertyWithValue("UseMultiDisplays", g_WindowMan.m_UseMultiDisplays);

@@ -40,6 +40,15 @@ std::string LockstepLobbyGUI::s_AskedAddress;
 namespace {
 	const ImVec4 c_ErrorColor(1.0F, 0.45F, 0.4F, 1.0F);
 	const ImVec4 c_HintColor(0.7F, 0.7F, 0.7F, 1.0F);
+
+	/// Shows a hint, in the hint color, wrapped to the window, as ImGui's colored text doesn't wrap and gets cut off.
+	/// @param format The hint, as for printf.
+	template <typename... Arguments>
+	void HintText(const char* format, Arguments... arguments) {
+		ImGui::PushStyleColor(ImGuiCol_Text, c_HintColor);
+		ImGui::TextWrapped(format, arguments...);
+		ImGui::PopStyleColor();
+	}
 } // namespace
 
 void LockstepLobbyGUI::OpenMenuWindow() {
@@ -225,12 +234,12 @@ void LockstepLobbyGUI::DrawHostTab() {
 	ImGui::InputInt("Port", &s_Port, 0);
 	s_Port = std::clamp(s_Port, 1024, 65535);
 	if (s_RendezvousServer[0] != 0) {
-		ImGui::TextColored(c_HintColor, "Everyone plays co-op on the first team. The others join by the game code the rendezvous server gives the game, through NATs, or by this machine's address if UDP port %d is reachable.", s_Port);
+		HintText("Everyone plays co-op on the first team. The others join by the game code the rendezvous server gives the game, through NATs, or by this machine's address if UDP port %d is reachable.", s_Port);
 	} else {
-		ImGui::TextColored(c_HintColor, "Everyone plays co-op on the first team. The others need UDP port %d of this machine to be reachable, or a rendezvous server to join by game code through NATs.", s_Port);
+		HintText("Everyone plays co-op on the first team. The others need UDP port %d of this machine to be reachable, or a rendezvous server to join by game code through NATs.", s_Port);
 	}
 
-	if (ImGui::Button("Host game", ImVec2(160, 0))) {
+	if (ImGui::Button("Host game", ImVec2(160 * ImGui::GetIO().FontGlobalScale, 0))) {
 		std::vector<std::string> arguments = {"-activity", selectedActivity.Type, selectedActivity.Name, selectedActivity.Scenes[s_SelectedScene], "-lockstep-host", std::to_string(s_Port), "-lockstep-players", std::to_string(s_PlayerCount), "-lockstep-from-menu"};
 		if (s_RendezvousServer[0] != 0) {
 			arguments.push_back("-lockstep-rendezvous");
@@ -244,7 +253,7 @@ void LockstepLobbyGUI::DrawHostTab() {
 
 void LockstepLobbyGUI::DrawJoinTab() {
 	ImGui::InputText("Address or code", s_JoinAddress, sizeof(s_JoinAddress));
-	ImGui::TextColored(c_HintColor, "The host's IP address, with :port if it isn't %d, or the game code, with the rendezvous server the host uses.", LockstepSession::c_DefaultPort);
+	HintText("The host's IP address, with :port if it isn't %d, or the game code, with the rendezvous server the host uses.", LockstepSession::c_DefaultPort);
 
 	if (s_AskingHost) {
 		ImGui::Text("Asking the host about its game...");
@@ -265,7 +274,7 @@ void LockstepLobbyGUI::DrawJoinTab() {
 		}
 		return;
 	}
-	if (ImGui::Button("Join game", ImVec2(160, 0))) {
+	if (ImGui::Button("Join game", ImVec2(160 * ImGui::GetIO().FontGlobalScale, 0))) {
 		s_Message = StartAskingHost(s_JoinAddress, s_RendezvousServer, s_AskedJoinArguments, s_AskedTokenKey);
 		if (s_Message.empty()) {
 			s_AskingHost = true;
@@ -285,7 +294,7 @@ void LockstepLobbyGUI::UpdateMenuWindow() {
 	// The game hides the system's mouse cursor, so ImGui draws its own while the window is up.
 	io.MouseDrawCursor = true;
 	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5F, io.DisplaySize.y * 0.5F), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
-	ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
+	ImGui::SetNextWindowSize(ImVec2(520 * ImGui::GetIO().FontGlobalScale, 0), ImGuiCond_Appearing);
 	if (ImGui::Begin("Lockstep Multiplayer", &s_MenuWindowOpen, ImGuiWindowFlags_NoCollapse)) {
 		ImGui::TextWrapped("Every player's machine runs the whole game, and only the players' input goes over the network. Everyone has to play the same release, on the same OS.");
 		if (!s_RendezvousServerLoaded) {
@@ -297,7 +306,7 @@ void LockstepLobbyGUI::UpdateMenuWindow() {
 			}
 		}
 		ImGui::InputText("Rendezvous server", s_RendezvousServer, sizeof(s_RendezvousServer));
-		ImGui::TextColored(c_HintColor, "Optional. A server running LockstepRendezvous, which lets players join by game code through NATs, without forwarding ports.");
+		HintText("Optional. A server running LockstepRendezvous, which lets players join by game code through NATs, without forwarding ports.");
 		ImGui::Separator();
 		if (ImGui::BeginTabBar("LockstepTabs")) {
 			if (ImGui::BeginTabItem("Host")) {
@@ -338,7 +347,7 @@ void LockstepLobbyGUI::UpdateGameWindow() {
 	g_UInputMan.TrapMousePos(false);
 
 	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5F, io.DisplaySize.y * 0.3F), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
-	ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_Appearing);
+	ImGui::SetNextWindowSize(ImVec2(460 * ImGui::GetIO().FontGlobalScale, 0), ImGuiCond_Appearing);
 	if (ImGui::Begin("Lockstep Lobby", nullptr, ImGuiWindowFlags_NoCollapse)) {
 		if (info.IsHost) {
 			ImGui::Text("Hosting a game for %d players.", info.PlayerCount);
@@ -348,16 +357,16 @@ void LockstepLobbyGUI::UpdateGameWindow() {
 				ImGui::SetWindowFontScale(1.6F);
 				ImGui::TextUnformatted(info.GameCode.c_str());
 				ImGui::SetWindowFontScale(1.0F);
-				ImGui::TextColored(c_HintColor, "The others join by this code, with the same rendezvous server.");
+				HintText("The others join by this code, with the same rendezvous server.");
 			} else if (!info.RendezvousStatus.empty()) {
-				ImGui::TextColored(c_HintColor, "%s", info.RendezvousStatus.c_str());
+				HintText("%s", info.RendezvousStatus.c_str());
 			}
 			if (!info.JoinAddresses.empty()) {
 				ImGui::Text("The others join at:");
 				for (const std::string& address: info.JoinAddresses) {
 					ImGui::BulletText("%s", address.c_str());
 				}
-				ImGui::TextColored(c_HintColor, "Over the internet, use this network's public IP address, with the port forwarded.");
+				HintText("Over the internet, use this network's public IP address, with the port forwarded.");
 			}
 			ImGui::Separator();
 			for (size_t player = 0; player < info.PlayerStatuses.size(); ++player) {
@@ -370,7 +379,7 @@ void LockstepLobbyGUI::UpdateGameWindow() {
 			ImGui::Text("Waiting for the others to join...");
 		}
 		ImGui::Separator();
-		if (ImGui::Button("Leave", ImVec2(120, 0))) {
+		if (ImGui::Button("Leave", ImVec2(120 * ImGui::GetIO().FontGlobalScale, 0))) {
 			LockstepSession::RelaunchWithArguments({});
 		}
 	}

@@ -20,6 +20,8 @@
 #include "LoadingScreen.h"
 #include "System.h"
 
+#include "raylib/rlgl.h"
+
 using namespace RTE;
 
 void MenuMan::Initialize(bool firstTimeInit) {
@@ -255,6 +257,10 @@ void MenuMan::Draw() const {
 		return;
 	}
 
+	// What the menus draw straight to the screen, like the title screen's planet, is laid out at the interface resolution like the rest of them, so it's scaled up the same way.
+	rlDrawRenderBatchActive();
+	rlPushMatrix();
+	rlScalef(static_cast<float>(g_WindowMan.GetResX()) / static_cast<float>(g_WindowMan.GetUIResX()), static_cast<float>(g_WindowMan.GetResY()) / static_cast<float>(g_WindowMan.GetUIResY()), 1.0F);
 	switch (m_ActiveMenu) {
 		case ActiveMenu::MainMenuActive:
 			m_TitleScreen->Draw();
@@ -275,6 +281,8 @@ void MenuMan::Draw() const {
 			m_TitleScreen->Draw();
 			break;
 	}
+	rlDrawRenderBatchActive();
+	rlPopMatrix();
 	if (m_ActiveMenu != ActiveMenu::MenusDisabled && g_UInputMan.GetJoystickCount() > 0) {
 		int device = g_UInputMan.GetLastDeviceWhichControlledGUICursor();
 
@@ -295,7 +303,7 @@ void MenuMan::Draw() const {
 				if (matchedDevice != device) {
 					BITMAP* deviceIcon = g_UInputMan.GetDeviceIcon(matchedDevice)->GetBitmaps32()[0];
 					if (deviceIcon) {
-						draw_sprite(g_FrameMan.GetBackBuffer32(), deviceIcon, g_WindowMan.GetResX() - 30 * g_UInputMan.GetJoystickCount() + 30 * playerIndex, g_WindowMan.GetResY() - 25);
+						draw_sprite(g_FrameMan.GetBackBuffer32(), deviceIcon, g_WindowMan.GetUIResX() - 30 * g_UInputMan.GetJoystickCount() + 30 * playerIndex, g_WindowMan.GetUIResY() - 25);
 					}
 				}
 			}

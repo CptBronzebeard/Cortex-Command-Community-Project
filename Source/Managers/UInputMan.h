@@ -369,10 +369,14 @@ namespace RTE {
 		/// @param whichPlayer Which player to set magnitude for. Only relevant when in online multiplayer mode.
 		void SetMouseValueAngle(float angle, int whichPlayer = Players::NoPlayer);
 
-		/// Sets the absolute screen position of the mouse cursor.
-		/// @param newPos Where to place the mouse.
+		/// Gets how many window pixels each pixel of the interface, like menus, takes up: the resolution multiplier times the interface scale.
+		/// @return How many window pixels an interface pixel takes up.
+		float GetGUIToWindowScale() const;
+
+		/// Sets where the mouse cursor is, in the interface's coordinates, as menus have it.
+		/// @param guiPos Where to place the mouse, in the interface's coordinates.
 		/// @param whichPlayer Which player is trying to control the mouse. Only the player with actual control over the mouse will be affected. -1 means do it regardless of player.
-		void SetMousePos(const Vector& newPos, int whichPlayer = -1);
+		void SetMousePos(const Vector& guiPos, int whichPlayer = -1);
 
 		/// Gets mouse sensitivity while in Activity.
 		/// @return The current mouse sensitivity.

@@ -175,7 +175,7 @@ PlayerInputFrame UInputMan::SamplePlayerInputFrame(int whichPlayer) {
 	frame.AnalogMove = AnalogMoveValues(whichPlayer);
 	frame.AnalogAim = AnalogAimValues(whichPlayer);
 	frame.MouseMovement = GetMouseMovement(whichPlayer);
-	frame.GUIMousePosition = GetAbsoluteMousePosition(whichPlayer) / g_WindowMan.GetResMultiplier();
+	frame.GUIMousePosition = GetAbsoluteMousePosition(whichPlayer) / GetGUIToWindowScale();
 
 	// Menus get the keyboard of players who play with one, as they always have.
 	InputDevice device = m_ControlScheme.at(whichPlayer).GetDevice();
@@ -516,9 +516,13 @@ bool UInputMan::AllPlayerInputDevicesKnown(const std::vector<int>& humanPlayers)
 	return true;
 }
 
+float UInputMan::GetGUIToWindowScale() const {
+	return g_WindowMan.GetResMultiplier() * g_WindowMan.GetUIScale();
+}
+
 Vector UInputMan::GetAbsoluteMousePosition(int whichPlayer) const {
 	if (GetVirtualPlayerInput(whichPlayer)) {
-		return GetVirtualGUIMousePosition(whichPlayer) * g_WindowMan.GetResMultiplier();
+		return GetVirtualGUIMousePosition(whichPlayer) * GetGUIToWindowScale();
 	}
 	if (!m_EnableMultiMouseKeyboard || (whichPlayer == Players::NoPlayer)) {
 		return m_MouseStates.at(0).position;
@@ -532,7 +536,7 @@ Vector UInputMan::GetAbsoluteMousePosition(int whichPlayer) const {
 
 void UInputMan::SetAbsoluteMousePosition(const Vector& pos, int whichPlayer) {
 	if (GetVirtualPlayerInput(whichPlayer)) {
-		m_VirtualGUIMousePositionOverrides[whichPlayer] = pos / g_WindowMan.GetResMultiplier();
+		m_VirtualGUIMousePositionOverrides[whichPlayer] = pos / GetGUIToWindowScale();
 	}
 	if (!MapToLocalInputDevices(whichPlayer)) {
 		return;
@@ -590,13 +594,15 @@ void UInputMan::SetMouseValueAngle(float angle, int whichPlayer) {
 	}
 }
 
-void UInputMan::SetMousePos(const Vector& newPos, int whichPlayer) {
+void UInputMan::SetMousePos(const Vector& guiPos, int whichPlayer) {
+	// The simulation's idea of where the mouse is goes by the interface's coordinates, which are the same on every machine in a lockstep game, whatever their window's size.
 	if (GetVirtualPlayerInput(whichPlayer)) {
-		m_VirtualGUIMousePositionOverrides[whichPlayer] = newPos / g_WindowMan.GetResMultiplier();
+		m_VirtualGUIMousePositionOverrides[whichPlayer] = guiPos;
 	}
 	if (!MapToLocalInputDevices(whichPlayer)) {
 		return;
 	}
+	Vector newPos = guiPos * GetGUIToWindowScale();
 	// Only mess with the mouse if the original mouse position is not above the screen and may be grabbing the title bar of the game window
 	if (!m_DisableMouseMoving && !m_TrapMousePos && ((whichPlayer == Players::NoPlayer) || (m_ControlScheme.at(whichPlayer).GetDevice() == InputDevice::DEVICE_MOUSE_KEYB && !m_EnableMultiMouseKeyboard))) {
 		SDL_WarpMouseInWindow(g_WindowMan.GetWindow(), newPos.GetFloorIntX(), newPos.GetFloorIntY());

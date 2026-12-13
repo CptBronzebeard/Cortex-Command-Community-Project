@@ -497,7 +497,7 @@ void EditorActivity::Update() {
 }
 
 void EditorActivity::DrawGUI(BITMAP* pTargetBitmap, const Vector& targetPos, int which) {
-	AllegroScreen drawScreen(pTargetBitmap);
+	AllegroScreen drawScreen(g_FrameMan.GetUIBitmapFor(pTargetBitmap));
 	m_pGUIController->Draw(&drawScreen);
 	if (m_EditorMode != EDITINGOBJECT)
 		m_pGUIController->DrawMouse();

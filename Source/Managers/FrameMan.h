@@ -71,6 +71,24 @@ namespace RTE {
 		/// @return A pointer to the overlay BITMAP. OWNERSHIP IS NOT TRANSFERRED!
 		BITMAP* GetOverlayBitmap32() const { return m_OverlayBitmap32.get(); }
 
+		/// Gets the bitmap to draw the interface to, like menus, the HUD and text, in place of the bitmap a player's screen is being drawn to: the screen's part of the interface layer if the interface is scaled up, so it gets drawn bigger, or the same bitmap.
+		/// Anything else, like a bitmap that's not a screen being drawn right now, is drawn to as is.
+		/// @param screenBitmap The bitmap the interface would be drawn to.
+		/// @return The bitmap to draw the interface to.
+		BITMAP* GetUIBitmapFor(BITMAP* screenBitmap) const { return DrawsUIScaled(screenBitmap) ? m_ScreenUIBitmap.get() : screenBitmap; }
+
+		/// Gets whether the interface drawn to a bitmap goes to the interface layer instead, scaled up. See GetUIBitmapFor().
+		/// @param screenBitmap The bitmap the interface would be drawn to.
+		/// @return Whether the interface goes to the interface layer instead.
+		bool DrawsUIScaled(const BITMAP* screenBitmap) const { return screenBitmap && screenBitmap == m_ScreenGUIBitmap && m_ScreenUIBitmap; }
+
+		/// Gets the target position to draw something on the interface layer with, that's around a point in the scene, like an actor's pie menu, so it's drawn where the point is on screen, scaled up with the interface.
+		/// @param screenBitmap The bitmap it would be drawn to.
+		/// @param anchor The point in the scene it's around.
+		/// @param targetPos The target position it would be drawn with.
+		/// @return The target position to draw it to GetUIBitmapFor() the bitmap with.
+		Vector GetUITargetPosFor(const BITMAP* screenBitmap, const Vector& anchor, const Vector& targetPos) const;
+
 		std::shared_ptr<RenderTarget> GetBackBuffer() const { return m_BackBuffer; }
 #pragma endregion
 
@@ -135,13 +153,34 @@ namespace RTE {
 		/// @return The height of the player's frame buffer for the simulation.
 		int GetSimPlayerFrameBufferHeight(int player) const;
 
-		/// Gets the game resolution's width as far as the simulation is concerned, for laying out menus that affect it. See GetSimPlayerScreenWidth().
-		/// @return The game resolution's width for the simulation.
-		int GetSimResX() const;
+		/// Gets the width of a player's frame buffer in the interface's coordinates, which are scaled down from the game resolution's by the interface scale.
+		/// @param player The player.
+		/// @return The width of the player's frame buffer in the interface's coordinates.
+		int GetUIPlayerFrameBufferWidth(int player) const;
 
-		/// Gets the game resolution's height as far as the simulation is concerned. See GetSimResX().
-		/// @return The game resolution's height for the simulation.
-		int GetSimResY() const;
+		/// Gets the height of a player's frame buffer in the interface's coordinates. See GetUIPlayerFrameBufferWidth().
+		/// @param player The player.
+		/// @return The height of the player's frame buffer in the interface's coordinates.
+		int GetUIPlayerFrameBufferHeight(int player) const;
+
+		/// Gets the width of a player's frame buffer in the interface's coordinates as far as the simulation is concerned, for laying out menus that affect it, like the buy menu, whose layout decides what a mouse click hits.
+		/// While the simulation has to be deterministic, it's that of the default resolution, as everywhere in the simulation. See GetSimPlayerScreenWidth().
+		/// @param player The player.
+		/// @return The width of the player's frame buffer for laying out menus.
+		int GetSimUIPlayerFrameBufferWidth(int player) const;
+
+		/// Gets the height of a player's frame buffer in the interface's coordinates as far as the simulation is concerned. See GetSimUIPlayerFrameBufferWidth().
+		/// @param player The player.
+		/// @return The height of the player's frame buffer for laying out menus.
+		int GetSimUIPlayerFrameBufferHeight(int player) const;
+
+		/// Gets the interface resolution's width as far as the simulation is concerned, for laying out menus that affect it. See GetSimUIPlayerFrameBufferWidth().
+		/// @return The interface resolution's width for laying out menus.
+		int GetSimUIResX() const;
+
+		/// Gets the interface resolution's height as far as the simulation is concerned. See GetSimUIResX().
+		/// @return The interface resolution's height for laying out menus.
+		int GetSimUIResY() const;
 
 		/// Gets the resolution multiplier.
 		float GetResolutionMultiplier() const;
@@ -391,6 +430,9 @@ namespace RTE {
 		std::shared_ptr<BITMAP> m_BackBuffer8; //!< Screen backbuffer, always 8bpp, gets copied to the 32bpp buffer for post-processing.
 		std::unique_ptr<BITMAP, BitmapDeleter> m_BackBuffer32; //!< 32bpp backbuffer, only used for post-processing.
 		std::unique_ptr<BITMAP, BitmapDeleter> m_OverlayBitmap32; //!< 32bpp bitmap used for overlaying (fading in/out or darkening) the screen.
+		std::unique_ptr<BITMAP, BitmapDeleter> m_UIBuffer8; //!< When the interface is scaled up, the layer the in-game interface is drawn to, at the interface resolution, which then gets drawn over the game scaled up.
+		BITMAP* m_ScreenGUIBitmap = nullptr; //!< The bitmap the player screen being drawn right now has its interface drawn to, if the interface is scaled up.
+		std::unique_ptr<BITMAP, BitmapDeleter> m_ScreenUIBitmap; //!< That player screen's part of the interface layer.
 		std::unique_ptr<SDL_Surface, SurfaceDeleter> m_ScreenDumpBuffer; //!< Temporary buffer for making quick screencaps. This is used for color conversion between 32bpp and 24bpp so we can save the file.
 		std::unique_ptr<BITMAP, BitmapDeleter> m_WorldDumpBuffer; //!< Temporary buffer for making whole scene screencaps.
 		std::unique_ptr<BITMAP, BitmapDeleter> m_ScenePreviewDumpGradient; //!< BITMAP for the scene preview sky gradient (easier to load from a pre-made file because it's dithered).

@@ -37,6 +37,7 @@ SettingsVideoGUI::SettingsVideoGUI(GUIControlManager* parentControlManager) :
 	m_NewResX = g_WindowMan.GetResX();
 	m_NewResY = g_WindowMan.GetResY();
 	m_NewResMultiplier = g_WindowMan.GetResMultiplier();
+	m_NewUIScale = g_WindowMan.GetUIScaleSetting();
 	m_NewFullscreen = g_WindowMan.IsFullscreen();
 
 	m_VideoSettingsBox = dynamic_cast<GUICollectionBox*>(m_GUIControlManager->GetControl("CollectionBoxVideoSettings"));
@@ -113,6 +114,9 @@ void SettingsVideoGUI::CreateCustomResolutionBox() {
 
 	m_CustomResolutionMultiplierComboBox = dynamic_cast<GUIComboBox*>(m_GUIControlManager->GetControl("ComboboxResolutionMultiplier"));
 	PopulateResMultplierComboBox();
+
+	m_UIScaleComboBox = dynamic_cast<GUIComboBox*>(m_GUIControlManager->GetControl("ComboboxInterfaceScale"));
+	PopulateUIScaleComboBox();
 #if __cpp_lib_format >= 201907L && !(defined(__APPLE__) && defined(__GNUC__))
 	m_CustomResolutionMultiplierComboBox->SetText(std::format("{:.3g}x", m_NewResMultiplier));
 #else
@@ -192,6 +196,24 @@ void SettingsVideoGUI::PopulateResolutionsComboBox() {
 	}
 }
 
+void SettingsVideoGUI::PopulateUIScaleComboBox() {
+	m_UIScaleComboBox->ClearList();
+	// Only the scales the interface still fits the resolution at, as it doesn't get any bigger past that.
+	for (float scale: {1.0F, 1.5F, 2.0F, 2.5F, 3.0F, 4.0F}) {
+		if (scale > 1.0F && (static_cast<float>(g_WindowMan.GetResX()) / scale < static_cast<float>(c_MinResX) || static_cast<float>(g_WindowMan.GetResY()) / scale < static_cast<float>(c_MinResY))) {
+			break;
+		}
+		std::string text = (scale == std::floor(scale)) ? std::to_string(static_cast<int>(scale)) + "x" : std::to_string(static_cast<int>(scale)) + ".5x";
+		m_UIScaleComboBox->AddItem(text);
+		if (std::abs(scale - g_WindowMan.GetUIScaleSetting()) < 0.01F) {
+			m_UIScaleComboBox->SetSelectedIndex(m_UIScaleComboBox->GetCount() - 1);
+		}
+	}
+	if (m_UIScaleComboBox->GetSelectedIndex() < 0) {
+		m_UIScaleComboBox->SetSelectedIndex(0);
+	}
+}
+
 void SettingsVideoGUI::PopulateResMultplierComboBox() {
 	float maxResX = g_WindowMan.GetUseMultiDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() : g_WindowMan.GetMaxResX();
 	float maxResY = g_WindowMan.GetUseMultiDisplays() ? g_WindowMan.GetPrimaryWindowDisplayHeight() : g_WindowMan.GetMaxResY();
@@ -227,7 +249,9 @@ void SettingsVideoGUI::UpdateCustomResolutionLimits() {
 }
 
 void SettingsVideoGUI::ApplyNewResolution(bool displaysWereMapped) {
-	bool needWarning = (g_WindowMan.GetResX() != m_NewResX) && (g_WindowMan.GetResY() != m_NewResY);
+	bool uiScaleChanged = std::abs(g_WindowMan.GetUIScaleSetting() - m_NewUIScale) > 0.01F;
+	// The activity's menus are laid out for the interface scale when it starts, like for the resolution.
+	bool needWarning = ((g_WindowMan.GetResX() != m_NewResX) && (g_WindowMan.GetResY() != m_NewResY)) || uiScaleChanged;
 	if (needWarning && g_ActivityMan.GetActivity() && (g_ActivityMan.GetActivity()->GetActivityState() == Activity::Running || g_ActivityMan.GetActivity()->GetActivityState() == Activity::Editing)) {
 		m_ResolutionChangeDialogBox->SetVisible(true);
 		m_VideoSettingsBox->SetEnabled(false);
@@ -235,6 +259,9 @@ void SettingsVideoGUI::ApplyNewResolution(bool displaysWereMapped) {
 		m_ResolutionChangeDialogBox->SetVisible(false);
 		m_VideoSettingsBox->SetEnabled(true);
 		g_WindowMan.ChangeResolution(m_NewResX, m_NewResY, m_NewResMultiplier, m_NewFullscreen, displaysWereMapped);
+		if (uiScaleChanged) {
+			g_WindowMan.ChangeUIScale(m_NewUIScale);
+		}
 		m_FullscreenCheckbox->SetCheck(g_WindowMan.IsFullscreen());
 		std::string windowedText = g_WindowMan.IsFullscreen() ? "Windowed" : "Scale To Window";
 		m_ResolutionQuickToggleButtons[ResolutionQuickChangeType::Windowed]->SetText(windowedText);
@@ -365,6 +392,8 @@ void SettingsVideoGUI::HandleInputEvents(GUIEvent& guiEvent) {
 				g_GUISound.ButtonPressSound()->Play();
 				m_ResolutionChangeDialogBox->SetVisible(false);
 				m_VideoSettingsBox->SetEnabled(true);
+				m_NewUIScale = g_WindowMan.GetUIScaleSetting();
+				PopulateUIScaleComboBox();
 			}
 		}
 	} else if (guiEvent.GetType() == GUIEvent::Notification) {
@@ -384,6 +413,19 @@ void SettingsVideoGUI::HandleInputEvents(GUIEvent& guiEvent) {
 				m_PresetResolutionBox->Resize(m_PresetResolutionBox->GetWidth(), 165);
 			} else if (guiEvent.GetMsg() == GUIComboBox::Closed) {
 				m_PresetResolutionBox->Resize(m_PresetResolutionBox->GetWidth(), 80);
+			}
+		}
+
+		if (guiEvent.GetControl() == m_UIScaleComboBox && guiEvent.GetMsg() == GUIComboBox::Closed && m_UIScaleComboBox->GetSelectedItem()) {
+			float newUIScale = std::stof(m_UIScaleComboBox->GetSelectedItem()->m_Name);
+			if (std::abs(newUIScale - g_WindowMan.GetUIScaleSetting()) > 0.01F) {
+				m_NewUIScale = newUIScale;
+				m_NewResX = g_WindowMan.GetResX();
+				m_NewResY = g_WindowMan.GetResY();
+				m_NewResMultiplier = g_WindowMan.GetResMultiplier();
+				m_NewFullscreen = g_WindowMan.IsFullscreen();
+				g_GUISound.ButtonPressSound()->Play();
+				ApplyNewResolution();
 			}
 		}
 

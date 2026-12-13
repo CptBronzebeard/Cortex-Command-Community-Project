@@ -62,13 +62,13 @@ void MainMenuGUI::Create(AllegroScreen* guiScreen, GUIInputWrapper* guiInput) {
 	RTEAssert(m_SubMenuScreenGUIControlManager->Create(guiScreen, guiInput, "Base.rte/GUIs/Skins/Menus", "MainMenuSubMenuSkin.ini"), "Failed to create GUI Control Manager and load it from Base.rte/GUIs/Skins/Menus/MainMenuSubMenuSkin.ini");
 	m_SubMenuScreenGUIControlManager->Load("Base.rte/GUIs/MainMenuSubMenuGUI.ini");
 
-	m_RootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / g_WindowMan.GetResMultiplier() : g_WindowMan.GetResX();
+	m_RootBoxMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / (g_WindowMan.GetResMultiplier() * g_WindowMan.GetUIScale()) : g_WindowMan.GetUIResX();
 
 	GUICollectionBox* mainScreenRootBox = dynamic_cast<GUICollectionBox*>(m_MainMenuScreenGUIControlManager->GetControl("root"));
 	mainScreenRootBox->Resize(m_RootBoxMaxWidth, mainScreenRootBox->GetHeight());
 
 	GUICollectionBox* subMenuScreenRootBox = dynamic_cast<GUICollectionBox*>(m_SubMenuScreenGUIControlManager->GetControl("root"));
-	subMenuScreenRootBox->Resize(m_RootBoxMaxWidth, g_WindowMan.GetResY());
+	subMenuScreenRootBox->Resize(m_RootBoxMaxWidth, g_WindowMan.GetUIResY());
 
 	m_MainMenuButtons[MenuButton::BackToMainButton] = dynamic_cast<GUIButton*>(m_SubMenuScreenGUIControlManager->GetControl("ButtonBackToMain"));
 	m_MainMenuButtons[MenuButton::BackToMainButton]->CenterInParent(true, false);
@@ -115,7 +115,7 @@ void MainMenuGUI::CreateMainScreen() {
 
 	m_VersionLabel = dynamic_cast<GUILabel*>(m_MainMenuScreenGUIControlManager->GetControl("VersionLabel"));
 	m_VersionLabel->SetText("Community Project\nv" + c_GameVersion.str());
-	m_VersionLabel->SetPositionAbs(10, g_WindowMan.GetResY() - m_VersionLabel->GetTextHeight() - 5);
+	m_VersionLabel->SetPositionAbs(10, g_WindowMan.GetUIResY() - m_VersionLabel->GetTextHeight() - 5);
 }
 
 void MainMenuGUI::CreateMetaGameNoticeScreen() {
@@ -139,11 +139,11 @@ void MainMenuGUI::CreateEditorsScreen() {
 
 void MainMenuGUI::CreateCreditsScreen() {
 	m_MainMenuScreens[MenuScreen::CreditsScreen] = dynamic_cast<GUICollectionBox*>(m_SubMenuScreenGUIControlManager->GetControl("CreditsScreen"));
-	m_MainMenuScreens[MenuScreen::CreditsScreen]->Resize(m_MainMenuScreens[MenuScreen::CreditsScreen]->GetWidth(), g_WindowMan.GetResY());
+	m_MainMenuScreens[MenuScreen::CreditsScreen]->Resize(m_MainMenuScreens[MenuScreen::CreditsScreen]->GetWidth(), g_WindowMan.GetUIResY());
 	m_MainMenuScreens[MenuScreen::CreditsScreen]->CenterInParent(true, false);
 
 	m_CreditsScrollPanel = dynamic_cast<GUICollectionBox*>(m_SubMenuScreenGUIControlManager->GetControl("CreditsPanel"));
-	m_CreditsScrollPanel->Resize(m_CreditsScrollPanel->GetWidth(), g_WindowMan.GetResY() - m_CreditsScrollPanel->GetYPos() - 50);
+	m_CreditsScrollPanel->Resize(m_CreditsScrollPanel->GetWidth(), g_WindowMan.GetUIResY() - m_CreditsScrollPanel->GetYPos() - 50);
 
 	m_CreditsTextLabel = dynamic_cast<GUILabel*>(m_SubMenuScreenGUIControlManager->GetControl("CreditsLabel"));
 
@@ -246,11 +246,11 @@ void MainMenuGUI::ShowCreditsScreen() {
 	m_MainMenuScreens[MenuScreen::CreditsScreen]->GUIPanel::AddChild(m_MainMenuButtons[MenuButton::BackToMainButton]);
 
 	m_MainMenuButtons[MenuButton::BackToMainButton]->SetVisible(true);
-	m_MainMenuButtons[MenuButton::BackToMainButton]->SetPositionAbs((m_RootBoxMaxWidth - m_MainMenuButtons[MenuButton::BackToMainButton]->GetWidth()) / 2, g_WindowMan.GetResY() - 35);
+	m_MainMenuButtons[MenuButton::BackToMainButton]->SetPositionAbs((m_RootBoxMaxWidth - m_MainMenuButtons[MenuButton::BackToMainButton]->GetWidth()) / 2, g_WindowMan.GetUIResY() - 35);
 
 	m_VersionLabel->SetVisible(false);
 
-	m_CreditsTextLabel->SetPositionRel(0, g_WindowMan.GetResY() - m_CreditsScrollPanel->GetYPos() - 50);
+	m_CreditsTextLabel->SetPositionRel(0, g_WindowMan.GetUIResY() - m_CreditsScrollPanel->GetYPos() - 50);
 	m_CreditsScrollTimer.Reset();
 
 	m_MenuScreenChange = false;

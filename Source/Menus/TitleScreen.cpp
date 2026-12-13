@@ -53,7 +53,7 @@ void TitleScreen::Clear() {
 	m_SectionProgress = 0;
 
 	m_ScrollOffset.Reset();
-	m_PlanetViewScrollOffsetY = 325 + m_PlanetRadius - (static_cast<float>(g_WindowMan.GetResY()) / 2);
+	m_PlanetViewScrollOffsetY = 325 + m_PlanetRadius - (static_cast<float>(g_WindowMan.GetUIResY()) / 2);
 
 	m_FinishedPlayingIntro = false;
 	m_IntroSequenceState = IntroSequence::DataRealmsLogoFadeIn;
@@ -76,11 +76,11 @@ void TitleScreen::Clear() {
 }
 
 void TitleScreen::Create(AllegroScreen* guiScreen) {
-	m_TitleScreenMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / g_WindowMan.GetResMultiplier() : g_WindowMan.GetResX();
+	m_TitleScreenMaxWidth = g_WindowMan.FullyCoversAllDisplays() ? g_WindowMan.GetPrimaryWindowDisplayWidth() / (g_WindowMan.GetResMultiplier() * g_WindowMan.GetUIScale()) : g_WindowMan.GetUIResX();
 
 	CreateTitleElements();
 
-	m_IntroScrollStartOffsetY = (static_cast<float>(m_Nebula.GetBitmap()->h) / m_Nebula.GetScrollRatio().GetY()) - (static_cast<float>(g_WindowMan.GetResY()) / m_Nebula.GetScrollRatio().GetY());
+	m_IntroScrollStartOffsetY = (static_cast<float>(m_Nebula.GetBitmap()->h) / m_Nebula.GetScrollRatio().GetY()) - (static_cast<float>(g_WindowMan.GetUIResY()) / m_Nebula.GetScrollRatio().GetY());
 	m_ScrollOffset.SetXY(0, m_IntroScrollStartOffsetY);
 
 	m_StationOrbitTimer.SetElapsedRealTimeS(15);
@@ -104,7 +104,7 @@ void TitleScreen::CreateTitleElements() {
 	m_FmodLogo = ContentFile("Base.rte/GUIs/Title/Intro/FMODLogo.png").GetAsBitmap();
 
 	m_PreGameLogoText.Create(ContentFile("Base.rte/GUIs/Title/Intro/PreTitle.png"));
-	m_PreGameLogoText.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), static_cast<float>(g_WindowMan.GetResY() / 2)));
+	m_PreGameLogoText.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), static_cast<float>(g_WindowMan.GetUIResY() / 2)));
 
 	m_PreGameLogoTextGlow.Create(ContentFile("Base.rte/GUIs/Title/Intro/PreTitleGlow.png"));
 	m_PreGameLogoTextGlow.SetPos(m_PreGameLogoText.GetPos());
@@ -126,7 +126,7 @@ void TitleScreen::CreateTitleElements() {
 	int starHugeBitmapCount = 2;
 	std::vector<BITMAP*> starHugeBitmaps = ContentFile("Base.rte/GUIs/Title/Stars/StarHuge.png").GetAsAnimation(starHugeBitmapCount);
 
-	int starCount = (g_WindowMan.GetResX() * m_Nebula.GetBitmap()->h) / 1000;
+	int starCount = (g_WindowMan.GetUIResX() * m_Nebula.GetBitmap()->h) / 1000;
 	for (int i = 0; i < starCount; ++i) {
 		Star newStar;
 		if (g_DrawRandomGenerator.RandomNum() < 0.95F) {
@@ -142,14 +142,14 @@ void TitleScreen::CreateTitleElements() {
 			newStar.Bitmap = starHugeBitmaps.at(g_DrawRandomGenerator.RandomNum(0, starHugeBitmapCount - 1));
 			newStar.Intensity = g_DrawRandomGenerator.RandomNum(166, 185);
 		}
-		newStar.Position = Vector(g_DrawRandomGenerator.RandomNum(0.0F, static_cast<float>(g_WindowMan.GetResX())), g_DrawRandomGenerator.RandomNum(-100.0F, static_cast<float>(m_Nebula.GetBitmap()->h)));
+		newStar.Position = Vector(g_DrawRandomGenerator.RandomNum(0.0F, static_cast<float>(g_WindowMan.GetUIResX())), g_DrawRandomGenerator.RandomNum(-100.0F, static_cast<float>(m_Nebula.GetBitmap()->h)));
 
 		m_BackdropStars.emplace_back(newStar);
 	}
 }
 
 void TitleScreen::CreateIntroSequenceSlides() {
-	std::string highRes = (g_WindowMan.GetResY() >= 680) ? "HD" : "";
+	std::string highRes = (g_WindowMan.GetUIResY() >= 680) ? "HD" : "";
 	for (int slideNum = 0; slideNum < m_IntroSlides.size(); ++slideNum) {
 		m_IntroSlides[slideNum] = ContentFile(("Base.rte/GUIs/Title/Intro/IntroSlide" + std::to_string(slideNum + 1) + highRes + ".png").c_str()).GetAsBitmap();
 	}
@@ -363,7 +363,7 @@ void TitleScreen::UpdateIntroSlideshowSequence(bool skipSlideshow) {
 		case IntroSequence::SlideshowEnd:
 			if (m_SectionSwitch) {
 				SetSectionDurationAndResetSwitch(66.6F - static_cast<float>(m_IntroSongTimer.GetElapsedRealTimeS()));
-				m_GameLogo.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), static_cast<float>(g_WindowMan.GetResY() / 2) - 20));
+				m_GameLogo.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), static_cast<float>(g_WindowMan.GetUIResY() / 2) - 20));
 			}
 			break;
 		default:
@@ -389,7 +389,7 @@ void TitleScreen::UpdateIntroPreMainMenuSequence() {
 				clear_to_color(g_FrameMan.GetOverlayBitmap32(), 0);
 			}
 			if (m_SectionProgress > 0.5F) {
-				m_GameLogo.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), EaseIn((static_cast<float>(g_WindowMan.GetResY() / 2)) - 20, 120, (m_SectionProgress - 0.5F) / 0.5F)));
+				m_GameLogo.SetPos(Vector(static_cast<float>(m_TitleScreenMaxWidth / 2), EaseIn((static_cast<float>(g_WindowMan.GetUIResY() / 2)) - 20, 120, (m_SectionProgress - 0.5F) / 0.5F)));
 			}
 			break;
 		case IntroSequence::PreMainMenu:
@@ -549,15 +549,15 @@ void TitleScreen::Draw() {
 		}
 
 		if (m_IntroSequenceState >= IntroSequence::DataRealmsLogoFadeIn && m_IntroSequenceState <= IntroSequence::DataRealmsLogoFadeOut) {
-			DrawTexture(m_DataRealmsLogo, (m_TitleScreenMaxWidth - m_DataRealmsLogo->w) / 2, (g_WindowMan.GetResY() - m_DataRealmsLogo->h) / 2, RLColor(255, 255, 255, 255));
+			DrawTexture(m_DataRealmsLogo, (m_TitleScreenMaxWidth - m_DataRealmsLogo->w) / 2, (g_WindowMan.GetUIResY() - m_DataRealmsLogo->h) / 2, RLColor(255, 255, 255, 255));
 			std::string copyrightNotice(64, '\0');
 			std::snprintf(copyrightNotice.data(), copyrightNotice.size(), "Cortex Command is TM and %c 2023 Data Realms, LLC", -35);
 			AllegroBitmap guiBackBuffer(g_FrameMan.GetBackBuffer32());
-			m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, g_WindowMan.GetResY() - m_IntroTextFont->GetFontHeight() - 5, copyrightNotice, GUIFont::Centre);
+			m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, g_WindowMan.GetUIResY() - m_IntroTextFont->GetFontHeight() - 5, copyrightNotice, GUIFont::Centre);
 		} else if (m_IntroSequenceState >= IntroSequence::FmodLogoFadeIn && m_IntroSequenceState <= IntroSequence::FmodLogoFadeOut) {
-			DrawTexture(m_FmodLogo, (m_TitleScreenMaxWidth - m_FmodLogo->w) / 2, (g_WindowMan.GetResY() - m_FmodLogo->h) / 2, RLColor(255, 255, 255, 255));
+			DrawTexture(m_FmodLogo, (m_TitleScreenMaxWidth - m_FmodLogo->w) / 2, (g_WindowMan.GetUIResY() - m_FmodLogo->h) / 2, RLColor(255, 255, 255, 255));
 			AllegroBitmap guiBackBuffer(g_FrameMan.GetBackBuffer32());
-			m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, g_WindowMan.GetResY() - m_IntroTextFont->GetFontHeight() - 5, "Made with FMOD Studio by Firelight Technologies Pty Ltd.", GUIFont::Centre);
+			m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, g_WindowMan.GetUIResY() - m_IntroTextFont->GetFontHeight() - 5, "Made with FMOD Studio by Firelight Technologies Pty Ltd.", GUIFont::Centre);
 		} else if (m_IntroSequenceState >= IntroSequence::ShowSlide1 && m_IntroSequenceState <= IntroSequence::ShowSlide8) {
 			DrawSlideshowSlide();
 		} else if (m_IntroSequenceState == IntroSequence::SlideshowEnd) {
@@ -636,7 +636,7 @@ void TitleScreen::DrawGameLogo() {
 
 void TitleScreen::DrawSlideshowSlide() {
 	int slide = static_cast<int>(m_IntroSequenceState) - static_cast<int>(IntroSequence::ShowSlide1);
-	Vector slidePos(static_cast<float>((m_TitleScreenMaxWidth - m_IntroSlides.at(slide)->w) / 2), static_cast<float>((g_WindowMan.GetResY() / 2) - (m_IntroSlides.at(slide)->h / 2)));
+	Vector slidePos(static_cast<float>((m_TitleScreenMaxWidth - m_IntroSlides.at(slide)->w) / 2), static_cast<float>((g_WindowMan.GetUIResY() / 2) - (m_IntroSlides.at(slide)->h / 2)));
 
 	if (m_IntroSlides.at(slide)->w > m_TitleScreenMaxWidth) {
 		if (m_SectionElapsedTime < m_SlideFadeInDuration) {
@@ -651,7 +651,7 @@ void TitleScreen::DrawSlideshowSlide() {
 	set_trans_blender(fadeAmount, fadeAmount, fadeAmount, fadeAmount);
 
 	// Set a clipping rect so parts of slides that are too wide to fit the primary window's display (left-most) don't get drawn on other displays. This only has effect in multi-display fullscreen.
-	set_clip_rect(g_FrameMan.GetBackBuffer32(), 0, 0, m_TitleScreenMaxWidth - g_WindowMan.GetResMultiplier(), g_WindowMan.GetResY());
+	set_clip_rect(g_FrameMan.GetBackBuffer32(), 0, 0, m_TitleScreenMaxWidth - g_WindowMan.GetResMultiplier(), g_WindowMan.GetUIResY());
 
 	//draw_trans_sprite(g_FrameMan.GetBackBuffer32(), m_IntroSlides.at(slide), slidePos.GetFloorIntX(), slidePos.GetFloorIntY());
 	DrawTextureV(g_GLResourceMan.GetStaticTextureFromBitmap(m_IntroSlides.at(slide)), slidePos, RLColor(255, 255, 255, fadeAmount));
@@ -661,7 +661,7 @@ void TitleScreen::DrawSlideshowSlide() {
 
 	if (!m_SlideshowSlideText.empty()) {
 		AllegroBitmap guiBackBuffer(g_FrameMan.GetBackBuffer32());
-		m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, (g_WindowMan.GetResY() / 2) + (m_IntroSlides.at(slide)->h / 2) + 12, m_SlideshowSlideText, GUIFont::Centre);
+		m_IntroTextFont->DrawAligned(&guiBackBuffer, m_TitleScreenMaxWidth / 2, (g_WindowMan.GetUIResY() / 2) + (m_IntroSlides.at(slide)->h / 2) + 12, m_SlideshowSlideText, GUIFont::Centre);
 	}
 }
 
@@ -670,6 +670,6 @@ void TitleScreen::DrawOverlayEffectBitmap() const {
 	draw_trans_sprite(g_FrameMan.GetBackBuffer32(), g_FrameMan.GetOverlayBitmap32(), 0, 0);
 	rlEnableColorBlend();
 	rlSetBlendMode(RL_BLEND_ALPHA);
-	DrawRectangle(0, 0, g_WindowMan.GetResX(), g_WindowMan.GetResY(), RLColor(1, 1, 1, m_FadeAmount));
+	DrawRectangle(0, 0, g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY(), RLColor(1, 1, 1, m_FadeAmount));
 	rlDrawRenderBatchActive();
 }

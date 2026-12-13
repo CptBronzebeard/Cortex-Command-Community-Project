@@ -75,7 +75,7 @@ int AreaPickerGUI::Create(Controller* pController, const std::string& onlyOfType
 	}
 
 	// Stretch the invisible root box to fill the screen
-	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_WindowMan.GetResX(), g_WindowMan.GetResY());
+	dynamic_cast<GUICollectionBox*>(m_pGUIController->GetControl("base"))->SetSize(g_WindowMan.GetUIResX(), g_WindowMan.GetUIResY());
 
 	// Make sure we have convenient points to the containing GUI colleciton boxes that we will manipulate the positions of
 	if (!m_pParentBox) {
@@ -88,7 +88,7 @@ int AreaPickerGUI::Create(Controller* pController, const std::string& onlyOfType
 		//        m_pParentBox->SetDrawType(GUICollectionBox::Image);
 		m_pParentBox->SetDrawType(GUICollectionBox::Color);
 	}
-	m_pParentBox->SetPositionAbs(g_FrameMan.GetPlayerScreenWidth(), 0);
+	m_pParentBox->SetPositionAbs(g_FrameMan.GetUIPlayerFrameBufferWidth(-1), 0);
 	m_pParentBox->SetEnabled(false);
 	m_pParentBox->SetVisible(false);
 
@@ -97,7 +97,7 @@ int AreaPickerGUI::Create(Controller* pController, const std::string& onlyOfType
 
 	// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
 	if (!g_FrameMan.GetHSplit()) {
-		int stretchAmount = g_WindowMan.GetResY() / 2;
+		int stretchAmount = g_WindowMan.GetUIResY() / 2;
 		m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
 		m_pAreasList->SetSize(m_pAreasList->GetWidth(), m_pAreasList->GetHeight() + stretchAmount);
 		m_pDeleteAreaButton->SetPositionAbs(m_pDeleteAreaButton->GetXPos(), m_pDeleteAreaButton->GetYPos() + stretchAmount);
@@ -127,7 +127,7 @@ void AreaPickerGUI::Destroy() {
 void AreaPickerGUI::SetEnabled(bool enable) {
 	if (enable && m_PickerEnabled != ENABLED && m_PickerEnabled != ENABLING) {
 		// If we're not split screen horizontally, then stretch out the layout for all the relevant controls
-		int stretchAmount = g_FrameMan.GetPlayerScreenHeight() - m_pParentBox->GetHeight();
+		int stretchAmount = g_FrameMan.GetUIPlayerFrameBufferHeight(-1) - m_pParentBox->GetHeight();
 		if (stretchAmount != 0) {
 			m_pParentBox->SetSize(m_pParentBox->GetWidth(), m_pParentBox->GetHeight() + stretchAmount);
 			m_pAreasList->SetSize(m_pAreasList->GetWidth(), m_pAreasList->GetHeight() + stretchAmount);
@@ -142,7 +142,7 @@ void AreaPickerGUI::SetEnabled(bool enable) {
 		// Move the mouse cursor to the middle of the player's screen
 		int mouseOffX, mouseOffY;
 		m_pGUIInput->GetMouseOffset(mouseOffX, mouseOffY);
-		Vector mousePos(-mouseOffX + (g_FrameMan.GetPlayerScreenWidth() / 2), -mouseOffY + (g_FrameMan.GetPlayerScreenHeight() / 2));
+		Vector mousePos(-mouseOffX + (g_FrameMan.GetUIPlayerFrameBufferWidth(-1) / 2), -mouseOffY + (g_FrameMan.GetUIPlayerFrameBufferHeight(-1) / 2));
 		g_UInputMan.SetMousePos(mousePos, m_pController->GetPlayer());
 		g_GUISound.EnterMenuSound()->Play();
 
@@ -235,27 +235,27 @@ void AreaPickerGUI::Update() {
 
 		Vector position, occlusion;
 
-		float enabledPos = g_FrameMan.GetPlayerScreenWidth() - m_pParentBox->GetWidth();
+		float enabledPos = g_FrameMan.GetUIPlayerFrameBufferWidth(-1) - m_pParentBox->GetWidth();
 
 		float toGo = std::floor((enabledPos - (float)m_pParentBox->GetXPos()) * m_MenuSpeed);
 		position.m_X = m_pParentBox->GetXPos() + toGo;
-		occlusion.m_X = m_pParentBox->GetXPos() - g_FrameMan.GetPlayerScreenWidth();
+		occlusion.m_X = m_pParentBox->GetXPos() - g_FrameMan.GetUIPlayerFrameBufferWidth(-1);
 
 		m_pParentBox->SetPositionAbs(position.m_X, position.m_Y);
-		g_CameraMan.SetScreenOcclusion(occlusion, g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
+		g_CameraMan.SetScreenOcclusion(occlusion * g_WindowMan.GetUIScale(), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
 
 		if (m_pParentBox->GetXPos() <= enabledPos)
 			m_PickerEnabled = ENABLED;
 	}
 	// Animate the menu out of view
 	else if (m_PickerEnabled == DISABLING) {
-		float disabledPos = g_FrameMan.GetPlayerScreenWidth();
+		float disabledPos = g_FrameMan.GetUIPlayerFrameBufferWidth(-1);
 
 		float toGo = std::ceil((disabledPos - (float)m_pParentBox->GetXPos()) * m_MenuSpeed);
 		m_pParentBox->SetPositionAbs(m_pParentBox->GetXPos() + toGo, 0);
-		g_CameraMan.SetScreenOcclusion(Vector(m_pParentBox->GetXPos() - g_FrameMan.GetPlayerScreenWidth(), 0), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
+		g_CameraMan.SetScreenOcclusion(Vector(m_pParentBox->GetXPos() - g_FrameMan.GetUIPlayerFrameBufferWidth(-1), 0) * g_WindowMan.GetUIScale(), g_ActivityMan.GetActivity()->ScreenOfPlayer(m_pController->GetPlayer()));
 
-		if (m_pParentBox->GetXPos() >= g_FrameMan.GetPlayerScreenWidth()) {
+		if (m_pParentBox->GetXPos() >= g_FrameMan.GetUIPlayerFrameBufferWidth(-1)) {
 			m_pParentBox->SetEnabled(false);
 			m_pParentBox->SetVisible(false);
 			m_PickerEnabled = DISABLED;
@@ -439,6 +439,7 @@ void AreaPickerGUI::Update() {
 }
 
 void AreaPickerGUI::Draw(BITMAP* drawBitmap) const {
+	drawBitmap = g_FrameMan.GetUIBitmapFor(drawBitmap);
 	AllegroScreen drawScreen(drawBitmap);
 	m_pGUIController->Draw(&drawScreen);
 

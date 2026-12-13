@@ -11,6 +11,7 @@
 #include "RenderTarget.h"
 #include "GLResourceMan.h"
 #include "System.h"
+#include "SimDeterminism.h"
 
 #include "GLCheck.h"
 #include <SDL3/SDL.h>
@@ -31,6 +32,9 @@
 #ifdef __linux__
 #include "Resources/cccp.xpm"
 #include <SDL3_image/SDL_image.h>
+#include <vector>
+#include <iostream>
+#include <cstring>
 #endif
 
 using namespace RTE;
@@ -137,6 +141,7 @@ void WindowMan::Initialize() {
 	io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
 
 	ImGui::StyleColorsDark();
+	UpdateImGuiScale();
 	ImGui_ImplSDL3_InitForOpenGL(m_PrimaryWindow.get(), m_GLContext.get());
 	ImGui_ImplOpenGL3_Init("#version 330 core");
 	ImGui_ImplOpenGL3_NewFrame();
@@ -260,7 +265,8 @@ void WindowMan::InitializeOpenGL() {
 void WindowMan::CreateBackBufferTexture() {
 	m_ScreenBuffer = std::make_unique<RenderTarget>(FloatRect(0, 0, m_ResX, m_ResY), FloatRect(0, 0, m_ResX, m_ResY));
 	GL_CHECK(glBindTexture(GL_TEXTURE_2D, m_BackBuffer32Texture));
-	GL_CHECK(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_ResX, m_ResY, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
+	// The interface is drawn to this at the interface resolution, and scaled up to the game resolution when it's put on screen.
+	GL_CHECK(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GetUIResX(), GetUIResY(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr));
 	GL_CHECK(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
 	GL_CHECK(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
 }
@@ -541,6 +547,7 @@ void WindowMan::ChangeResolution(int newResX, int newResY, float newResMultiplie
 		g_SettingsMan.UpdateSettingsFile();
 	}
 
+	UpdateImGuiScale();
 	if (onlyResMultiplierChange) {
 		if (!newResFullyCoversAllDisplays) {
 			SetViewportLetterboxed();
@@ -813,12 +820,98 @@ void WindowMan::UploadFrame() {
 	}
 	ImGui::Render();
 	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+	SaveDebugScreenshots();
 	Present();
 	TracyGpuCollect;
 	FrameMark;
 	ImGui_ImplOpenGL3_NewFrame();
 	ImGui_ImplSDL3_NewFrame();
 	ImGui::NewFrame();
+}
+
+void WindowMan::ChangeUIScale(float scale) {
+	scale = std::max(1.0F, scale);
+	if (glm::epsilonEqual(m_UIScale, scale, glm::epsilon<float>())) {
+		return;
+	}
+	m_UIScale = scale;
+	g_SettingsMan.UpdateSettingsFile();
+
+	m_ResolutionChanged = true;
+	g_FrameMan.CreateBackBuffers();
+	g_PostProcessMan.CreateGLBackBuffers();
+	CreateBackBufferTexture();
+	UpdateImGuiScale();
+	g_ConsoleMan.PrintString("SYSTEM: Switched to interface scale " + std::to_string(GetUIScale()).substr(0, 4) + ".");
+}
+
+void WindowMan::UpdateImGuiScale() const {
+	if (!ImGui::GetCurrentContext()) {
+		return;
+	}
+	float scale = m_ResMultiplier * GetUIScale();
+	ImGuiStyle style;
+	ImGui::StyleColorsDark(&style);
+	style.ScaleAllSizes(scale);
+	ImGui::GetStyle() = style;
+	ImGui::GetIO().FontGlobalScale = scale;
+}
+
+float WindowMan::GetUIScale(int resX, int resY) const {
+	resX = resX > 0 ? resX : m_ResX;
+	resY = resY > 0 ? resY : m_ResY;
+	int minUIResX = SimulationMustBeDeterministic() ? c_DefaultResX : c_MinResX;
+	int minUIResY = SimulationMustBeDeterministic() ? c_DefaultResY : c_MinResY;
+	float largestFittingScale = std::min(static_cast<float>(resX) / static_cast<float>(minUIResX), static_cast<float>(resY) / static_cast<float>(minUIResY));
+	return std::max(1.0F, std::min(m_UIScale, largestFittingScale));
+}
+
+void WindowMan::SaveDebugScreenshots() {
+	// For checking what's on screen without anyone looking at it, as when testing: CCCP_SCREENSHOT="<frame>:<file.png>[;<frame>:<file.png>...]" saves the window's contents at those frames, and CCCP_SCREENSHOT_QUIT quits after the last one.
+	static std::vector<std::pair<int, std::string>> screenshots = []() {
+		std::vector<std::pair<int, std::string>> requested;
+		if (const char* setting = std::getenv("CCCP_SCREENSHOT")) {
+			std::string remaining = setting;
+			while (!remaining.empty()) {
+				size_t end = remaining.find(';');
+				std::string entry = remaining.substr(0, end);
+				remaining = (end == std::string::npos) ? "" : remaining.substr(end + 1);
+				if (size_t colon = entry.find(':'); colon != std::string::npos) {
+					requested.emplace_back(std::atoi(entry.substr(0, colon).c_str()), entry.substr(colon + 1));
+				}
+			}
+		}
+		return requested;
+	}();
+	static int frame = 0;
+	if (screenshots.empty()) {
+		return;
+	}
+	++frame;
+	for (auto screenshot = screenshots.begin(); screenshot != screenshots.end();) {
+		if (screenshot->first != frame) {
+			++screenshot;
+			continue;
+		}
+		int width = 0;
+		int height = 0;
+		SDL_GetWindowSizeInPixels(m_PrimaryWindow.get(), &width, &height);
+		std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 3);
+		GL_CHECK(glBindFramebuffer(GL_FRAMEBUFFER, 0));
+		GL_CHECK(glPixelStorei(GL_PACK_ALIGNMENT, 1));
+		GL_CHECK(glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data()));
+		SDL_Surface* surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGB24);
+		for (int y = 0; y < height; ++y) {
+			std::memcpy(static_cast<unsigned char*>(surface->pixels) + static_cast<size_t>(y) * surface->pitch, pixels.data() + static_cast<size_t>(height - 1 - y) * width * 3, static_cast<size_t>(width) * 3);
+		}
+		SDL_SavePNG(surface, screenshot->second.c_str());
+		SDL_DestroySurface(surface);
+		std::cerr << "Saved a screenshot of frame " << frame << " to " << screenshot->second << "." << std::endl;
+		screenshot = screenshots.erase(screenshot);
+		if (screenshots.empty() && std::getenv("CCCP_SCREENSHOT_QUIT")) {
+			System::SetQuit();
+		}
+	}
 }
 
 void WindowMan::Present() {
