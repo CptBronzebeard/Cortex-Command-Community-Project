@@ -579,12 +579,18 @@ void RunGameLoop() {
 		g_TimerMan.Update();
 
 		// Simulation update, as many times as the fixed update step allows in the span since last frame draw.
+		int simUpdatesThisFrame = 0;
 		while (g_TimerMan.TimeForSimUpdate()) {
 			ZoneScopedN("Simulation Update");
 
-			// In a lockstep game, the simulation can only go on once everyone's input for the next sim update is here.
+			// In a lockstep game, the simulation can only go on once everyone's input for the next sim update is here. It may have come in since the frame started, so the network gets checked again first.
 			if (!LockstepSession::ReadyForNextSimUpdate()) {
-				break;
+				LockstepSession::Update();
+				if (!LockstepSession::ReadyForNextSimUpdate()) {
+					// Not the simulation falling behind, so not to be made up for after, or the machine would stay ahead of the others, always waiting on them, and stutter.
+					g_TimerMan.DropSimBacklog();
+					break;
+				}
 			}
 
 			serverUpdated = false;
@@ -630,6 +636,7 @@ void RunGameLoop() {
 			g_PerformanceMan.StopPerformanceMeasurement(PerformanceMan::SimTotal);
 			InputReplay::EndSimUpdate();
 			LockstepSession::EndSimUpdate();
+			simUpdatesThisFrame++;
 			g_UInputMan.EndFrame();
 
 			if (s_SimUpdatesToQuitAfter >= 0 && g_TimerMan.GetSimUpdateCount() >= s_SimUpdatesToQuitAfter) {
@@ -665,6 +672,7 @@ void RunGameLoop() {
 			}
 		}
 
+		LockstepSession::EndFrame(simUpdatesThisFrame);
 		updateEndAndDrawStartTime = g_TimerMan.GetAbsoluteTime();
 		updateTotalTime = updateEndAndDrawStartTime - updateStartTime;
 		drawStartTime = updateEndAndDrawStartTime;

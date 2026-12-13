@@ -17,6 +17,7 @@ Everyone has to play the same release on the same OS, at any resolution.
 
 On a LAN, joining by the host's address just works.
 
+- **Controls delay**: the host's controls respond right away. Everyone else's are delayed by about their ping to the host plus a couple of frames (a 100 ms ping gives about 150 ms), as their input has to get to the host and back. The host should be whoever has the best connection to the others.
 - **Pausing** (Esc) lets the others play on, and the paused game catches up when unpaused. The host pausing pauses everyone.
 - **A game that desyncs** restarts itself and catches up on its own.
 - **A game that crashes** can rejoin: start it again and join the same host.
@@ -40,6 +41,7 @@ Command line: `-activity <Type> "<Activity>" "<Scene>" -lockstep-host <port> -lo
 
 В локальной сети просто подключайтесь по адресу хоста.
 
+- **Задержка управления**: у хоста управление срабатывает сразу. У остальных оно запаздывает примерно на их пинг до хоста плюс пару кадров (при пинге 100 мс выходит около 150 мс), потому что их ввод должен дойти до хоста и вернуться. Хостом лучше быть тому, у кого лучшая связь с остальными.
 - **Пауза** (Esc): остальные играют дальше, после паузы игра догоняет. Пауза у хоста останавливает всех.
 - **Рассинхрон:** игра сама перезапускается и догоняет.
 - **Вылет:** запустите игру снова и подключитесь к тому же хосту, она вернёт вас на место.

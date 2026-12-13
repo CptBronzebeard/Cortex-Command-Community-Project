@@ -11,6 +11,7 @@
 #include "RTEError.h"
 #include "System.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -23,6 +24,8 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
 
 #ifdef _WIN32
 #include <process.h>
@@ -77,7 +80,7 @@ namespace {
 		LockstepHello = ID_USER_PACKET_ENUM + 100, //!< A joining machine introduces itself to the host: protocol version, build ID, scenario, game resolution, and the rejoin token it got before, if it's rejoining.
 		LockstepWelcome, //!< The host lets a joining machine in: its player, the player count, and the rejoin token it has to show to rejoin as that player.
 		LockstepReject, //!< The host turns a joining machine away: why.
-		LockstepStart, //!< The host starts the game, as every player has joined: the input delay.
+		LockstepStart, //!< The host starts the game, as every player has joined: the machine's input delay.
 		LockstepInput, //!< A joining machine's input for a sim update: the sim update, the input frame.
 		LockstepSimUpdateInput, //!< The host sends everyone's input for a sim update: the sim update, an input frame for each player.
 		LockstepStateHash, //!< A joining machine's simulation state hash after a sim update: the sim update, the hash.
@@ -91,7 +94,7 @@ namespace {
 	};
 	static_assert(ID_USER_PACKET_ENUM + 100 + 13 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 7; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 8; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
@@ -204,7 +207,6 @@ namespace {
 		RakNet::AddressOrGUID To; //!< Who to send it to.
 		bool Broadcast; //!< Whether to send it to everyone connected.
 	};
-	std::deque<DelayedMessage> s_DelayedMessages; //!< Messages held back to simulate network latency, in the order they were sent.
 
 	/// For testing how the game copes with the latency of playing over the internet, on one machine: the CCCP_LOCKSTEP_SIMULATED_LATENCY_MS environment variable holds back every message this machine sends for that long.
 	/// @return The latency to simulate, in milliseconds.
@@ -214,31 +216,65 @@ namespace {
 	}
 
 	void SendNow(const std::string& data, const RakNet::AddressOrGUID& to, bool broadcast) {
-		s_Peer->Send(data.data(), static_cast<int>(data.size()), HIGH_PRIORITY, RELIABLE_ORDERED, 0, to, broadcast);
+		// Input is what the game waits on, so it goes out right away, rather than with RakNet's next update, which can be up to 10 ms later.
+		bool urgent = !data.empty() && (static_cast<unsigned char>(data[0]) == LockstepInput || static_cast<unsigned char>(data[0]) == LockstepSimUpdateInput);
+		s_Peer->Send(data.data(), static_cast<int>(data.size()), urgent ? IMMEDIATE_PRIORITY : HIGH_PRIORITY, RELIABLE_ORDERED, 0, to, broadcast);
 	}
 
-	/// Sends the messages held back to simulate latency whose time has come, or all of them.
-	/// @param all Whether to send all of them, whether their time has come or not.
-	void SendDelayedMessages(bool all) {
-		int64_t now = GetRealTimeMS();
-		while (!s_DelayedMessages.empty() && (all || s_DelayedMessages.front().SendAt <= now)) {
-			const DelayedMessage& message = s_DelayedMessages.front();
-			SendNow(message.Data, message.To, message.Broadcast);
-			s_DelayedMessages.pop_front();
+	/// Sends the messages held back to simulate latency when their time comes, on a thread of its own, so they go out right on time, like over a real network, rather than whenever the game loop gets to them.
+	/// Never destroyed, as the thread goes on until the program ends.
+	struct DelayedMessageSender {
+		std::mutex Mutex; //!< Guards the messages, and sending them, as the peer can't be shut down while a message is being sent.
+		std::condition_variable MessageAdded; //!< Wakes the thread when there's a message to send.
+		std::deque<DelayedMessage> Messages; //!< The messages held back, in the order they were sent.
+
+		DelayedMessageSender() {
+			std::thread([this]() {
+				std::unique_lock lock(Mutex);
+				while (true) {
+					if (Messages.empty()) {
+						MessageAdded.wait(lock);
+					} else if (int64_t waitMS = Messages.front().SendAt - GetRealTimeMS(); waitMS > 0) {
+						MessageAdded.wait_for(lock, std::chrono::milliseconds(waitMS));
+					} else {
+						if (s_Peer) {
+							SendNow(Messages.front().Data, Messages.front().To, Messages.front().Broadcast);
+						}
+						Messages.pop_front();
+					}
+				}
+			}).detach();
+		}
+	};
+
+	DelayedMessageSender& GetDelayedMessageSender() {
+		static DelayedMessageSender* sender = new DelayedMessageSender();
+		return *sender;
+	}
+
+	/// Sends all the messages held back to simulate latency right away, as before shutting the peer down.
+	void SendDelayedMessages() {
+		if (GetSimulatedLatencyMS() > 0) {
+			DelayedMessageSender& sender = GetDelayedMessageSender();
+			std::lock_guard lock(sender.Mutex);
+			for (const DelayedMessage& message: sender.Messages) {
+				SendNow(message.Data, message.To, message.Broadcast);
+			}
+			sender.Messages.clear();
 		}
 	}
 
-	/// Sends a message reliably and in order.
-	/// @param message The message.
-	/// @param to Who to send it to, or everyone when broadcasting.
-	/// @param broadcast Whether to send it to everyone connected.
 	void Send(const MessageWriter& message, const RakNet::AddressOrGUID& to, bool broadcast = false) {
 		if (GetSimulatedLatencyMS() > 0) {
-			s_DelayedMessages.push_back({GetRealTimeMS() + GetSimulatedLatencyMS(), message.GetData(), to, broadcast});
+			DelayedMessageSender& sender = GetDelayedMessageSender();
+			std::lock_guard lock(sender.Mutex);
+			sender.Messages.push_back({GetRealTimeMS() + GetSimulatedLatencyMS(), message.GetData(), to, broadcast});
+			sender.MessageAdded.notify_one();
 		} else {
 			SendNow(message.GetData(), to, broadcast);
 		}
 	}
+
 	/// Splits a rendezvous server's address into its host and port.
 	bool SplitRendezvousAddress(const std::string& address, std::string& host, unsigned short& port) {
 		host = address;
@@ -408,6 +444,18 @@ namespace {
 		}
 	};
 
+	constexpr int64_t c_ClientSpareSimUpdates = 2; //!< How many sim updates' input from the host a machine joining it keeps to spare, to smooth over it coming in unevenly. More than that and it catches up.
+
+	constexpr int c_HostInputDelay = 1; //!< The host's own input delay, when it's picked automatically. Its input doesn't have to get anywhere before it's used, as the others only run each sim update once the host has sent them everyone's input for it.
+	constexpr double c_InputDelayLeewayMS = 40.0; //!< What's added to a machine's ping to work out its input delay: up to a frame on each end before the game gets to the input, and some for the ping varying. With less, the game stutters, waiting on input that's just a little late.
+
+	std::array<int, Players::MaxPlayerCount> s_PlayerInputDelays{}; //!< For the host, each player's input delay. Each machine's input takes as long as its own connection to get to the host, so each gets its own.
+
+	int64_t s_GameStartRealTimeMS = -1; //!< When the game started, in real time milliseconds, for saying how fast it went.
+	int64_t s_GameStartSimUpdate = 0; //!< The game's sim update when this machine started playing it, after catching up if it rejoined.
+	int64_t s_WaitedForInputMS = 0; //!< How long the simulation has waited on other machines' input while it was due to run, in milliseconds.
+	std::array<int64_t, 4> s_FramesBySimUpdates{}; //!< How many frames ran no sim updates, one, two, and more, since the game started. Ideally every frame runs one, for smooth motion.
+
 	RendezvousConnector s_JoinConnector; //!< Gets a joining machine through to the host by game code.
 	RendezvousConnector s_QueryConnector; //!< Gets the menu's question about a game through to its host by game code.
 	RakNet::NatPunchthroughClient s_HostNatPunchthroughClient; //!< Lets the host's NAT be got through, when it's registered with a rendezvous server.
@@ -568,35 +616,63 @@ void LockstepSession::SetFuzzInputSeed(uint32_t seed) {
 	InputReplay::SetFuzzInputSeed(seed);
 }
 
+void LockstepSession::EndFrame(int simUpdatesRun) {
+	if (!IsActive() || !s_Started || s_Failed || s_CatchingUp) {
+		return;
+	}
+	if (s_GameStartRealTimeMS >= 0) {
+		s_FramesBySimUpdates[std::clamp(simUpdatesRun, 0, 3)]++;
+	}
+	// The host keeps time for the game, and the others follow it, running each sim update once its input comes from the host. If they've fallen behind, as after the network held up the input for a while, more of it is here than they need to keep going,
+	// so they run an extra sim update a frame until they're back to having a couple of sim updates' input to spare, which smooths over the input coming in unevenly.
+	if (s_Role == Role::Client) {
+		int64_t sparedSimUpdates = 0;
+		for (auto input = s_Input.find(GetGameSimUpdate() + 1); input != s_Input.end() && input->first == GetGameSimUpdate() + 1 + sparedSimUpdates && input->second.IsComplete(s_PlayerCount); ++input) {
+			sparedSimUpdates++;
+		}
+		if (sparedSimUpdates > c_ClientSpareSimUpdates) {
+			g_TimerMan.AddSimUpdate();
+		}
+	}
+}
+
 int64_t LockstepSession::GetGameSimUpdate() {
 	return g_TimerMan.GetSimUpdateCount() - s_StartSimUpdate;
 }
 
 void LockstepSession::StartGame(bool rejoining) {
-	if (s_Role == Role::Host && s_InputDelay == c_AutomaticInputDelay) {
-		// Input has to get to the host and back out to everyone before it's needed, which takes the round trip time of the slowest connection, plus some leeway for the time between sim updates and the ping varying.
-		int worstPing = 0;
-		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
-			if (player != s_LocalPlayer) {
-				worstPing = std::max(worstPing, s_Peer->GetAveragePing(s_PlayerGUIDs[player]));
+	if (s_Role == Role::Host && !rejoining) {
+		if (s_InputDelay == c_AutomaticInputDelay) {
+			// Each machine's input has to get to the host before it's needed, and the host's sends everyone the input for a sim update when it runs it, which the others then run once it gets to them, so they're a little behind.
+			// So each machine's input delay is about the round trip time of its connection, and the host's own can be as short as it gets.
+			s_InputDelay = c_HostInputDelay;
+			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+				if (player == s_LocalPlayer) {
+					s_PlayerInputDelays[player] = s_InputDelay;
+				} else {
+					// Simulated latency doesn't show in the ping, as it's added to messages only.
+					int ping = s_Peer->GetAveragePing(s_PlayerGUIDs[player]) + static_cast<int>(2 * GetSimulatedLatencyMS());
+					s_PlayerInputDelays[player] = std::clamp(static_cast<int>(std::ceil((ping + c_InputDelayLeewayMS) / (1000.0 / 60.0))), 2, 30);
+					std::cerr << "Lockstep: player " << player + 1 << "'s ping is " << ping << " ms, so their input delay is " << s_PlayerInputDelays[player] << " sim updates." << std::endl;
+				}
 			}
+		} else {
+			s_PlayerInputDelays.fill(s_InputDelay);
 		}
-		constexpr double simUpdateMS = 1000.0 / 60.0;
-		s_InputDelay = std::clamp(static_cast<int>(std::ceil((worstPing + 16) / simUpdateMS)), 2, 30);
-		std::cerr << "Lockstep: the worst ping is " << worstPing << " ms, so the input delay is " << s_InputDelay << " sim updates." << std::endl;
 	}
 	s_Started = true;
 	s_StartSimUpdate = g_TimerMan.GetSimUpdateCount();
-	if (!rejoining) {
-		// Nobody could have sent input for the sim updates before the input delay is up, so everyone starts out with none for them.
-		for (int64_t simUpdate = 1; simUpdate <= s_InputDelay; ++simUpdate) {
-			for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+	g_TimerMan.SetKeepUpWithRealTime(true);
+	if (s_Role == Role::Host && !rejoining) {
+		// Nobody could have sent input for the sim updates before their input delay is up, so everyone starts out with none for them. The others go by the input the host sends them for every sim update.
+		for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
+			for (int64_t simUpdate = 1; simUpdate <= s_PlayerInputDelays[player]; ++simUpdate) {
 				s_Input[simUpdate].Frames[player] = PlayerInputFrame();
 			}
+			if (player != s_LocalPlayer) {
+				Send(MessageWriter(LockstepStart).Write(static_cast<int32_t>(s_PlayerInputDelays[player])), s_PlayerGUIDs[player]);
+			}
 		}
-	}
-	if (s_Role == Role::Host) {
-		Send(MessageWriter(LockstepStart).Write(static_cast<int32_t>(s_InputDelay)), RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 	}
 	std::string message = rejoining ? "Rejoined the lockstep game as player " + std::to_string(s_LocalPlayer + 1) + ", catching up with " + std::to_string(s_RejoinHistorySimUpdates) + " sim updates." : "The lockstep game has started, playing as player " + std::to_string(s_LocalPlayer + 1) + " of " + std::to_string(s_PlayerCount) + ".";
 	g_ConsoleMan.PrintString("SYSTEM: " + message);
@@ -607,8 +683,6 @@ void LockstepSession::Update() {
 	if (!IsActive() || !s_Peer) {
 		return;
 	}
-
-	SendDelayedMessages(false);
 
 	for (RakNet::Packet* packet = s_Peer->Receive(); packet && !s_Failed; s_Peer->DeallocatePacket(packet), packet = s_Peer->Receive()) {
 		// Getting through to the host by game code comes first.
@@ -712,7 +786,7 @@ void LockstepSession::Update() {
 	}
 
 	// Waiting for input is all a headless run does then, which doesn't need to take a whole CPU core.
-	if (System::IsInHeadlessMode() && !s_Failed && (!s_Started || !ReadyForNextSimUpdate())) {
+	if (System::IsInHeadlessMode() && !s_Failed && (!s_Started || !ReadyForNextSimUpdate(false))) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 }
@@ -898,7 +972,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			int player = playerOfSender();
 			// Input only ever comes for the sim updates up to the input delay away from the one the machine is running, which can't be ahead of the host.
 			// It's only used from when the player is playing, and the host has left it empty before that.
-			if (reader.IsValid() && player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::Live && simUpdate >= s_PlayerLiveFrom[player] && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + s_InputDelay + c_MaxSimUpdatesAhead) {
+			if (reader.IsValid() && player != Players::NoPlayer && s_PlayerStates[player] == PlayerState::Live && simUpdate >= s_PlayerLiveFrom[player] && simUpdate > GetGameSimUpdate() && simUpdate <= GetGameSimUpdate() + s_PlayerInputDelays[player] + c_MaxSimUpdatesAhead) {
 				s_Input[simUpdate].Frames[player] = frame;
 			}
 			break;
@@ -936,7 +1010,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			if (reader.IsValid() && player != Players::NoPlayer && (s_PlayerStates[player] == PlayerState::CatchingUp || s_PlayerStates[player] == PlayerState::Paused) && simUpdate >= s_PlayerCatchUpFrom[player] && simUpdate <= GetGameSimUpdate()) {
 				// The machine sends its input from the sim update the input delay after the next one it runs. If the host is already past that, it goes from the next one the host runs, and the machine's input for the ones in between goes unused.
 				s_PlayerStates[player] = PlayerState::Live;
-				s_PlayerLiveFrom[player] = std::max(simUpdate + 1 + s_InputDelay, GetGameSimUpdate() + 1);
+				s_PlayerLiveFrom[player] = std::max(simUpdate + 1 + s_PlayerInputDelays[player], GetGameSimUpdate() + 1);
 				s_PlayerProgress[player] = std::max(s_PlayerProgress[player], simUpdate);
 				g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + " caught up and is back in the game.");
 				std::cerr << "Lockstep: player " << player + 1 << " caught up at sim update " << simUpdate << ", and plays again from sim update " << s_PlayerLiveFrom[player] << "." << std::endl;
@@ -977,7 +1051,7 @@ void LockstepSession::RejoinPlayer(int player) {
 
 	int64_t historySimUpdates = static_cast<int64_t>(s_InputHistory.size());
 	s_PlayerCatchUpFrom[player] = historySimUpdates;
-	Send(MessageWriter(LockstepRejoin).Write(static_cast<int32_t>(s_InputDelay)).Write(historySimUpdates), s_PlayerGUIDs[player]);
+	Send(MessageWriter(LockstepRejoin).Write(static_cast<int32_t>(s_PlayerInputDelays[player])).Write(historySimUpdates), s_PlayerGUIDs[player]);
 	for (int64_t firstSimUpdate = 1; firstSimUpdate <= historySimUpdates; firstSimUpdate += c_InputHistoryChunkSize) {
 		int64_t count = std::min(c_InputHistoryChunkSize, historySimUpdates - firstSimUpdate + 1);
 		MessageWriter message(LockstepInputHistory);
@@ -993,7 +1067,7 @@ void LockstepSession::RejoinPlayer(int player) {
 	std::cerr << "Lockstep: player " << player + 1 << " rejoined, catching up with " << historySimUpdates << " sim updates." << std::endl;
 }
 
-bool LockstepSession::ReadyForNextSimUpdate() {
+bool LockstepSession::ReadyForNextSimUpdate(bool due) {
 	if (!IsActive()) {
 		return true;
 	}
@@ -1017,7 +1091,14 @@ bool LockstepSession::ReadyForNextSimUpdate() {
 	auto input = s_Input.find(nextSimUpdate);
 	bool ready = input != s_Input.end() && input->second.IsComplete(s_PlayerCount);
 	if (ready) {
+		if (s_WaitingSince >= 0 && !s_CatchingUp) {
+			s_WaitedForInputMS += GetRealTimeMS() - s_WaitingSince;
+		}
 		s_WaitingSince = -1;
+		if (s_GameStartRealTimeMS < 0 && !s_CatchingUp && due) {
+			s_GameStartRealTimeMS = GetRealTimeMS();
+			s_GameStartSimUpdate = nextSimUpdate;
+		}
 	} else {
 		if (s_CatchingUp && nextSimUpdate > s_RejoinHistorySimUpdates) {
 			// Ran through all the input the host had when this machine rejoined, and whatever came since, so it's caught up.
@@ -1026,7 +1107,7 @@ bool LockstepSession::ReadyForNextSimUpdate() {
 			g_ConsoleMan.PrintString("SYSTEM: Caught up with the game.");
 			std::cerr << "Lockstep: caught up at sim update " << GetGameSimUpdate() << "." << std::endl;
 		}
-		if (s_WaitingSince < 0) {
+		if (s_WaitingSince < 0 && due) {
 			s_WaitingSince = GetRealTimeMS();
 		}
 		if (s_Role == Role::Client && s_HostLeft) {
@@ -1220,7 +1301,7 @@ void LockstepSession::Relaunch() {
 		return;
 	}
 	// Leave right away so the host knows, bring the rejoin token along, and don't desync on purpose again when testing.
-	SendDelayedMessages(true);
+	SendDelayedMessages();
 	s_Peer->Shutdown(300);
 	s_JoinConnector.Stop();
 	s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);
@@ -1293,7 +1374,7 @@ std::string LockstepSession::RelaunchWithArguments(const std::vector<std::string
 		return "Don't know how this program was started, to restart it.";
 	}
 	if (s_Peer) {
-		SendDelayedMessages(true);
+		SendDelayedMessages();
 		s_Peer->Shutdown(300);
 		s_JoinConnector.Stop();
 		s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);
@@ -1522,7 +1603,16 @@ void LockstepSession::Stop() {
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 	}
-	SendDelayedMessages(true);
+	if (s_GameStartRealTimeMS >= 0) {
+		// How fast the game went, as it should go at 60 sim updates a second, and anything slower is from waiting on the network or the machine being too slow.
+		double seconds = static_cast<double>(GetRealTimeMS() - s_GameStartRealTimeMS) / 1000.0;
+		int64_t simUpdates = GetGameSimUpdate() - s_GameStartSimUpdate;
+		if (seconds > 0) {
+			std::cerr << "Lockstep: played " << simUpdates << " sim updates in " << seconds << " seconds, " << static_cast<double>(simUpdates) / seconds << " a second, having waited on the network for " << static_cast<double>(s_WaitedForInputMS) / 1000.0 << " seconds, with an input delay of " << s_InputDelay << ". Frames with 0, 1, 2 and more sim updates: " << s_FramesBySimUpdates[0] << ", " << s_FramesBySimUpdates[1] << ", " << s_FramesBySimUpdates[2] << ", " << s_FramesBySimUpdates[3] << "." << std::endl;
+		}
+	}
+	g_TimerMan.SetKeepUpWithRealTime(false);
+	SendDelayedMessages();
 	s_Peer->Shutdown(s_Role == Role::Host ? 1000 : 300);
 	s_JoinConnector.Stop();
 	s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);

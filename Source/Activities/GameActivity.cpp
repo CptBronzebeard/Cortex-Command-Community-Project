@@ -680,9 +680,7 @@ int GameActivity::Start() {
 	if (error < 0)
 		return error;
 
-	// Every player still gets a screen of their own, the same on every machine, since scripts look things up by screen.
-	if (LockstepSession::IsActive() && ScreenOfPlayer(LockstepSession::GetLocalPlayer()) >= 0)
-		g_FrameMan.SetDisplayedScreen(ScreenOfPlayer(LockstepSession::GetLocalPlayer()));
+	// Every player still gets a screen of their own, the same on every machine, since scripts look things up by screen. FrameMan::Draw shows the local player's.
 
 	m_WinnerTeam = Teams::NoTeam;
 

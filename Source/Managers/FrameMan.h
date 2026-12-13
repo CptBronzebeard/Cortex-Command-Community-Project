@@ -108,11 +108,6 @@ namespace RTE {
 		/// @return The number of currently active screens.
 		int GetScreenCount() const { return m_HSplit || m_VSplit ? (m_HSplit && m_VSplit ? 4 : 2) : 1; }
 
-		/// Sets which screen to show when the screen isn't split. Normally that's the first, but in a lockstep game every player has a screen, and each machine only shows its own player's, on the whole window.
-		/// ResetSplitScreens() sets it back to the first.
-		/// @param screen The screen to show.
-		void SetDisplayedScreen(int screen) { m_DisplayedScreen = std::clamp(screen, 0, c_MaxScreenCount - 1); }
-
 		/// Gets the width of the individual player screens. This will only be less than the backbuffer resolution if there are split screens.
 		/// @return The width of the player screens.
 		int GetPlayerScreenWidth() const { return GetPlayerFrameBufferWidth(-1); }
@@ -351,7 +346,7 @@ namespace RTE {
 
 		static const std::array<std::function<void(int r, int g, int b, int a)>, DrawBlendMode::BlendModeCount> c_BlenderSetterFunctions; //!< Array of function references to Allegro blender setters for convenient access when creating new color tables.
 
-		int m_DisplayedScreen = 0; //!< Which screen to show when the screen isn't split.
+		int m_DisplayedScreen = 0; //!< Which screen to show when the screen isn't split. Normally the first, but in a lockstep game every player has a screen, and each machine only shows its own player's, on the whole window.
 		bool m_HSplit; //!< Whether the screen is split horizontally across the screen, ie as two splitscreens one above the other.
 		bool m_VSplit; //!< Whether the screen is split vertically across the screen, ie as two splitscreens side by side.
 		bool m_TwoPlayerVSplit; //!< Whether the screen is set to be split vertically when in two player splitscreen, or is default split horizontally.

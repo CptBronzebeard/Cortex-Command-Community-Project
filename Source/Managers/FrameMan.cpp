@@ -856,6 +856,13 @@ void FrameMan::Draw() {
 
 	const Activity* pActivity = g_ActivityMan.GetActivity();
 
+	// In a lockstep game, this machine shows its own player's screen. A joining machine only learns which player it is when the host welcomes it, which can be after the activity started, so this follows it.
+	if (LockstepSession::IsActive() && pActivity) {
+		if (int localScreen = pActivity->ScreenOfPlayer(LockstepSession::GetLocalPlayer()); localScreen >= 0) {
+			m_DisplayedScreen = localScreen;
+		}
+	}
+
 	for (int playerScreen = 0; playerScreen < screenCount; ++playerScreen) {
 		// Which screen's view gets drawn here. Without split screens, that's the one set to be shown.
 		const int screen = (screenCount == 1) ? m_DisplayedScreen : playerScreen;

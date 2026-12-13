@@ -2,6 +2,7 @@
 
 #include "Singleton.h"
 
+#include <algorithm>
 #include <deque>
 #include <chrono>
 
@@ -51,6 +52,17 @@ namespace RTE {
 		/// Sets whether to run the simulation as fast as it can, as when headless, instead of keeping to real time. This is for catching up with a lockstep game.
 		/// @param fastForward Whether to run the simulation as fast as it can.
 		void SetFastForward(bool fastForward) { m_FastForward = fastForward; }
+
+		/// Sets whether the simulation has to keep up with real time, catching up on the sim updates it falls behind on, rather than slowing down.
+		/// A lockstep game has to, as the simulation waiting on another machine's input mustn't lose it the time, or every wait would slow the game down for good.
+		/// @param keepUp Whether the simulation has to keep up with real time.
+		void SetKeepUpWithRealTime(bool keepUp) { m_KeepUpWithRealTime = keepUp; }
+
+		/// Drops the sim time the simulation is behind by, past the sim update that's due. For when it's waiting on something besides itself, like another machine's input in a lockstep game, so it doesn't try to make up for the wait after.
+		void DropSimBacklog() { m_SimAccumulator = std::min(m_SimAccumulator, m_DeltaTime); }
+
+		/// Lets the simulation run one more sim update than real time calls for, as when a lockstep game's machine has fallen behind the others and has their input to catch up with.
+		void AddSimUpdate() { m_SimAccumulator += m_DeltaTime; }
 
 		/// Tells whether the current simulation update will be drawn in a frame. Use this to check if it is necessary to draw purely graphical things during the sim update.
 		/// @return Whether this is the last sim update before a frame with its results will appear.
@@ -169,6 +181,7 @@ namespace RTE {
 
 		bool m_SimPaused; //!< Simulation paused; no real time ticks will go to the sim accumulator.
 		bool m_FastForward = false; //!< Whether to run the simulation as fast as it can instead of keeping to real time.
+		bool m_KeepUpWithRealTime = false; //!< Whether the simulation catches up on the sim updates it falls behind on, rather than slowing down.
 		bool m_RealTimeWasVirtual = false; //!< Whether the real time last went by sim updates rather than the clock, as it does when headless or fast forwarding.
 		long long m_RealTimeClockOffset = 0; //!< What's added to the clock to get the real time, which gets ahead of the clock while fast forwarding.
 

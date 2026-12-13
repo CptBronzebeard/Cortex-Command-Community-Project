@@ -75,6 +75,10 @@ namespace RTE {
 		/// @return The player of this machine.
 		static int GetLocalPlayer() { return s_LocalPlayer; }
 
+		/// Does what's needed at the end of each frame: has a machine that's fallen behind the host catch up, and counts the frame for the statistics given when the game ends, of how smoothly it ran.
+		/// @param simUpdatesRun How many sim updates the frame ran.
+		static void EndFrame(int simUpdatesRun);
+
 		/// Gets how many players the game is for.
 		/// @return How many players the game is for.
 		static int GetPlayerCount() { return s_PlayerCount; }
@@ -83,8 +87,9 @@ namespace RTE {
 		static void Update();
 
 		/// Gets whether the input of every player for the next sim update is here, so that it can be run. The simulation has to wait until it is.
+		/// @param due Whether the sim update is due to run now, for the statistics of how long the game waits on the network. Just checking isn't waiting.
 		/// @return Whether the next sim update can be run.
-		static bool ReadyForNextSimUpdate();
+		static bool ReadyForNextSimUpdate(bool due = true);
 
 		/// Sends this machine's input for a later sim update, and sets everyone's input for this one as virtual input. Has to be done after the UInputMan updates, and before anything in the simulation reads input.
 		static void BeginSimUpdate();

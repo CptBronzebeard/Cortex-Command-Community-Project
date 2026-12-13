@@ -1,6 +1,7 @@
 #include "TimerMan.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include "Constants.h"
@@ -86,7 +87,14 @@ void TimerMan::Update() {
 	static const bool headlessInRealTime = std::getenv("CCCP_HEADLESS_REAL_TIME") != nullptr;
 	if (System::IsInHeadlessMode() && headlessInRealTime && !m_FastForward) {
 		// Nothing waits on the display when headless, so without this the game loop would spin so fast that no time passes at all between updates.
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		// CCCP_HEADLESS_FRAME_MS makes it wait like a display would instead, a frame at a time, as with vsync, for testing how that affects things like a lockstep game.
+		static const double frameMS = std::getenv("CCCP_HEADLESS_FRAME_MS") ? std::max(1.0, std::atof(std::getenv("CCCP_HEADLESS_FRAME_MS"))) : 1.0;
+		static std::chrono::steady_clock::time_point nextFrame = std::chrono::steady_clock::now();
+		nextFrame += std::chrono::microseconds(static_cast<long long>(frameMS * 1000.0));
+		if (nextFrame < std::chrono::steady_clock::now()) {
+			nextFrame = std::chrono::steady_clock::now();
+		}
+		std::this_thread::sleep_until(nextFrame);
 	}
 	if ((System::IsInHeadlessMode() && !headlessInRealTime) || m_FastForward) {
 		// With nothing being presented there's no point in waiting on real time, so act as if exactly one sim update's worth of it passes between each update. The same goes for fast forwarding.
@@ -103,7 +111,8 @@ void TimerMan::Update() {
 	}
 
 	// Cap timeIncrease if too long (as when the app went out of focus), to c_RealToSimCap.
-	long long timeIncrease = std::min(m_RealTimeTicks - prevTime, static_cast<long long>(c_RealToSimCap * m_TicksPerSecond));
+	// When keeping up with real time, a frame can take longer than that without the simulation losing time, up to a limit, past which the machine is too slow to keep up anyway.
+	long long timeIncrease = std::min(m_RealTimeTicks - prevTime, static_cast<long long>((m_KeepUpWithRealTime ? c_KeepUpWithRealTimeCap : c_RealToSimCap) * m_TicksPerSecond));
 
 	RTEAssert(timeIncrease > 0, "It seems your CPU is giving bad timing data to the game, this is known to happen on some multi-core processors. This may be fixed by downloading the latest CPU drivers from AMD or Intel.");
 
@@ -115,7 +124,12 @@ void TimerMan::Update() {
 	float maxPossibleSimSpeed = GetDeltaTimeMS() / std::max(g_PerformanceMan.GetMSPSUAverage(), std::numeric_limits<float>::epsilon());
 
 	// Make sure we don't get runaway behind schedule
-	m_SimAccumulator = std::min(m_SimAccumulator, m_DeltaTime + static_cast<long long>(m_DeltaTime * maxPossibleSimSpeed));
+	if (m_KeepUpWithRealTime) {
+		// The time between sim updates the possible sim speed is worked out from includes time spent waiting on other machines, which mustn't stop the simulation catching up after, so only a fixed limit applies.
+		m_SimAccumulator = std::min(m_SimAccumulator, static_cast<long long>(c_KeepUpWithRealTimeCap * m_TicksPerSecond));
+	} else {
+		m_SimAccumulator = std::min(m_SimAccumulator, m_DeltaTime + static_cast<long long>(m_DeltaTime * maxPossibleSimSpeed));
+	}
 
 	RTEAssert(m_SimAccumulator >= 0, "Negative sim time accumulator?!");
 
