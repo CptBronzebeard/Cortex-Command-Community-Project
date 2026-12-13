@@ -861,9 +861,12 @@ void WindowMan::UpdateImGuiScale() const {
 float WindowMan::GetUIScale(int resX, int resY) const {
 	resX = resX > 0 ? resX : m_ResX;
 	resY = resY > 0 ? resY : m_ResY;
-	int minUIResX = SimulationMustBeDeterministic() ? c_DefaultResX : c_MinResX;
-	int minUIResY = SimulationMustBeDeterministic() ? c_DefaultResY : c_MinResY;
-	float largestFittingScale = std::min(static_cast<float>(resX) / static_cast<float>(minUIResX), static_cast<float>(resY) / static_cast<float>(minUIResY));
+	if (SimulationMustBeDeterministic()) {
+		// In a lockstep game, the simulation lays its menus out for the default resolution, the same on every machine, so the interface is scaled to fit that as closely as it can, whatever's set.
+		// Then the menus fill the screen, and the ones in the middle of it, like the inventory, are in the middle.
+		return std::max(1.0F, std::min(static_cast<float>(resX) / static_cast<float>(c_DefaultResX), static_cast<float>(resY) / static_cast<float>(c_DefaultResY)));
+	}
+	float largestFittingScale = std::min(static_cast<float>(resX) / static_cast<float>(c_MinResX), static_cast<float>(resY) / static_cast<float>(c_MinResY));
 	return std::max(1.0F, std::min(m_UIScale, largestFittingScale));
 }
 

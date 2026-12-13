@@ -258,6 +258,12 @@ namespace RTE {
 		/// @param hasher The StateHasher to add the state to.
 		void HashState(StateHasher& hasher) const;
 
+		/// Hashes the state of the actors, items and particles separately, the same as HashState(), so it can be told which of them differ between machines.
+		/// @param actorsHasher What to hash the actors into.
+		/// @param itemsHasher What to hash the items into.
+		/// @param particlesHasher What to hash the particles into.
+		void HashStateParts(StateHasher& actorsHasher, StateHasher& itemsHasher, StateHasher& particlesHasher) const;
+
 		/// Writes the state of every Actor out as one line of text each, for finding out which Actor it is when two runs of the simulation stop matching.
 		/// @param stream The stream to write to.
 		/// @param prefix What to start each line with, such as the sim update and where in it this is.

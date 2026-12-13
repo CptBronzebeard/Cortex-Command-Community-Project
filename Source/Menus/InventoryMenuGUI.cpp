@@ -1,4 +1,5 @@
 #include "InventoryMenuGUI.h"
+#include "SimDeterminism.h"
 
 #include "WindowMan.h"
 #include "FrameMan.h"
@@ -551,6 +552,14 @@ void InventoryMenuGUI::UpdateFullMode() {
 	UpdateFullModeScrollbar(inventory);
 
 	UpdateFullModeInventoryItemButtons(inventory);
+
+	// Where the menu is decides what a mouse click hits, so in a lockstep game it can't be where it's drawn, around the actor, as that depends on where each machine's camera is.
+	// It goes in the middle of the screen instead, the same everywhere.
+	if (SimulationMustBeDeterministic()) {
+		int screenWidth = g_FrameMan.GetSimUIPlayerFrameBufferWidth(m_MenuController->GetPlayer());
+		int screenHeight = g_FrameMan.GetSimUIPlayerFrameBufferHeight(m_MenuController->GetPlayer());
+		PlaceFullModeBox(Vector(static_cast<float>((screenWidth - m_GUITopLevelBoxFullSize.GetFloorIntX()) / 2), static_cast<float>(std::max(0, (screenHeight / 2) - m_GUITopLevelBoxFullSize.GetFloorIntY() - c_FullMenuVerticalOffset))));
+	}
 
 	m_GUIControlManager->Update(true);
 
@@ -1432,8 +1441,8 @@ void InventoryMenuGUI::DrawCarouselItemBoxForeground(const CarouselItemBox& item
 	m_SmallFont->DrawAligned(carouselAllegroBitmap, itemBoxToDraw.IconCenterPosition.GetFloorIntX(), itemBoxToDraw.IconCenterPosition.GetFloorIntY() - ((itemBoxToDraw.CurrentSize.GetFloorIntY() + m_SmallFont->GetFontHeight()) / 2) + 1, massString, GUIFont::Centre);
 }
 
-void InventoryMenuGUI::DrawFullMode(BITMAP* targetBitmap, const Vector& drawPos) const {
-	m_GUITopLevelBox->SetPositionAbs(drawPos.GetFloorIntX(), drawPos.GetFloorIntY());
+void InventoryMenuGUI::PlaceFullModeBox(const Vector& topLeft) const {
+	m_GUITopLevelBox->SetPositionAbs(topLeft.GetFloorIntX(), topLeft.GetFloorIntY());
 
 	if (IsEnablingOrDisabling()) {
 		float enableDisableProgress = static_cast<float>(m_EnableDisableAnimationTimer.GetSimTimeLimitProgress());
@@ -1442,6 +1451,15 @@ void InventoryMenuGUI::DrawFullMode(BITMAP* targetBitmap, const Vector& drawPos)
 		}
 		m_GUITopLevelBox->SetSize(static_cast<int>(m_GUITopLevelBoxFullSize.GetX() * enableDisableProgress), static_cast<int>(m_GUITopLevelBoxFullSize.GetY() * enableDisableProgress));
 		m_GUITopLevelBox->SetPositionAbs(m_GUITopLevelBox->GetXPos() + ((m_GUITopLevelBoxFullSize.GetFloorIntX() - m_GUITopLevelBox->GetWidth()) / 2), m_GUITopLevelBox->GetYPos() + ((m_GUITopLevelBoxFullSize.GetFloorIntY() - m_GUITopLevelBox->GetHeight()) / 2));
+	} else if (m_GUITopLevelBox->GetWidth() != m_GUITopLevelBoxFullSize.GetFloorIntX() || m_GUITopLevelBox->GetHeight() != m_GUITopLevelBoxFullSize.GetFloorIntY()) {
+		m_GUITopLevelBox->SetSize(m_GUITopLevelBoxFullSize.GetFloorIntX(), m_GUITopLevelBoxFullSize.GetFloorIntY());
+	}
+}
+
+void InventoryMenuGUI::DrawFullMode(BITMAP* targetBitmap, const Vector& drawPos) const {
+	// In a lockstep game the menu's placed by the simulation, as where it is decides what a mouse click hits. See UpdateFullMode().
+	if (!SimulationMustBeDeterministic()) {
+		PlaceFullModeBox(drawPos);
 	}
 
 	AllegroScreen guiScreen(targetBitmap);

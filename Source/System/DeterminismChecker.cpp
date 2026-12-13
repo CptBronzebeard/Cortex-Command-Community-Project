@@ -1,5 +1,7 @@
 #include "DeterminismChecker.h"
 
+#include <vector>
+
 #include "ActivityMan.h"
 #include "ConsoleMan.h"
 #include "LuaMan.h"
@@ -158,6 +160,60 @@ uint64_t DeterminismChecker::ComputeSimStateHash(bool includeSceneLayers) {
 		}
 	}
 	return hasher.GetHash();
+}
+
+DeterminismChecker::StateHashParts DeterminismChecker::ComputeSimStateHashParts(bool includeSceneLayers) {
+	StateHasher randomNumbersHasher;
+	randomNumbersHasher.Add(g_RandomGenerator.PeekNext());
+	StateHasher scriptRandomNumbersHasher;
+	scriptRandomNumbersHasher.Add(g_LuaMan.GetMasterScriptState().GetRandomGenerator().PeekNext());
+	for (const LuaStateWrapper& luaState: g_LuaMan.GetThreadedScriptStates()) {
+		scriptRandomNumbersHasher.Add(luaState.GetRandomGenerator().PeekNext());
+	}
+	StateHasher actorsHasher;
+	StateHasher itemsHasher;
+	StateHasher particlesHasher;
+	g_MovableMan.HashStateParts(actorsHasher, itemsHasher, particlesHasher);
+	StateHasher activityHasher;
+	if (const Activity* activity = g_ActivityMan.GetActivity()) {
+		activityHasher.Add(activity->GetActivityState());
+		for (int team = Activity::Teams::TeamOne; team < Activity::Teams::MaxTeamCount; ++team) {
+			activityHasher.Add(activity->GetTeamFunds(team));
+		}
+	}
+	uint64_t terrainHash = 0;
+	if (Scene* scene = includeSceneLayers ? g_SceneMan.GetScene() : nullptr) {
+		StateHasher terrainHasher;
+		auto addBitmap = [&terrainHasher](BITMAP* bitmap) {
+			size_t bytesPerLine = static_cast<size_t>(bitmap->w) * (bitmap_color_depth(bitmap) / 8);
+			for (int y = 0; y < bitmap->h; ++y) {
+				terrainHasher.AddBytes(bitmap->line[y], bytesPerLine);
+			}
+		};
+		addBitmap(scene->GetTerrain()->GetMaterialBitmap());
+		for (int team = Activity::Teams::TeamOne; team < Activity::Teams::MaxTeamCount; ++team) {
+			if (const SceneLayer* unseenLayer = scene->GetUnseenLayer(team)) {
+				addBitmap(unseenLayer->GetBitmap());
+			}
+		}
+		terrainHash = terrainHasher.GetHash();
+	}
+	return {randomNumbersHasher.GetHash(), scriptRandomNumbersHasher.GetHash(), actorsHasher.GetHash(), itemsHasher.GetHash(), particlesHasher.GetHash(), activityHasher.GetHash(), terrainHash};
+}
+
+std::string DeterminismChecker::DescribeStateHashPartDifferences(const StateHashParts& first, const StateHashParts& second) {
+	static const std::array<const char*, c_StateHashPartCount> partNames = {"the main random numbers", "the scripts' random numbers", "the actors", "the items", "the particles", "the activity's state or funds", "the terrain or what teams have seen of it"};
+	std::vector<std::string> differingParts;
+	for (size_t part = 0; part < c_StateHashPartCount; ++part) {
+		if (first[part] != second[part]) {
+			differingParts.emplace_back(partNames[part]);
+		}
+	}
+	std::string description;
+	for (size_t part = 0; part < differingParts.size(); ++part) {
+		description += (part == 0 ? "" : (part + 1 == differingParts.size() ? " and " : ", ")) + differingParts[part];
+	}
+	return description;
 }
 
 void DeterminismChecker::CheckpointSceneLayers(std::string_view label) {

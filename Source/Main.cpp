@@ -19,6 +19,9 @@
 /// </summary>
 
 #include "allegro.h"
+#include <cmath>
+#include <optional>
+#include <sstream>
 #include <unordered_map>
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
@@ -202,6 +205,9 @@ int GetArgumentValueCount(const std::string& argument) {
 	    {"-lockstep-error", 1},
 	    {"-lockstep-rendezvous", 1},
 	    {"-lockstep-join-code", 1},
+	    {"-lockstep-sim-settings", 1},
+	    {"-lockstep-mods", 1},
+	    {"-lockstep-global-scripts", 1},
 	};
 	auto valueCount = valueCounts.find(argument);
 	return valueCount != valueCounts.end() ? valueCount->second : 0;
@@ -225,7 +231,7 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 		bool lastArg = i + 1 == argCount;
 
 		// The values of the arguments handled later get skipped, so none of them is taken for one of these.
-		if (currentArg == "-activity" || currentArg == "-save" || currentArg == "-editor" || currentArg == "-module" || currentArg == "-sim-updates" || currentArg == "-lockstep-join-auto" || currentArg == "-lockstep-error") {
+		if (currentArg == "-activity" || currentArg == "-save" || currentArg == "-editor" || currentArg == "-module" || currentArg == "-sim-updates" || currentArg == "-lockstep-join-auto" || currentArg == "-lockstep-error" || currentArg == "-lockstep-sim-settings" || currentArg == "-lockstep-mods" || currentArg == "-lockstep-global-scripts") {
 			i += GetArgumentValueCount(currentArg);
 			continue;
 		}
@@ -312,10 +318,43 @@ void HandleMainArgs(int argCount, char** argValue) {
 	}
 	bool launchModeSet = false;
 	bool singleModuleSet = false;
+	// A lockstep game's host's setup, as the lockstep multiplayer menu restarts this program to join it with, which goes for this run only.
+	std::optional<std::vector<std::string>> lockstepMods;
+	std::optional<std::vector<std::string>> lockstepGlobalScripts;
+	auto failLockstepSetup = [](const std::string& problem) {
+		std::string error = "Couldn't set the game up the way the lockstep game's host has it: " + problem;
+		if (System::IsInHeadlessMode()) {
+			std::cerr << error << std::endl;
+		} else {
+			RTEError::ShowMessageBox(error);
+		}
+		std::exit(EXIT_FAILURE);
+	};
+	auto splitNames = [&failLockstepSetup](const std::string& joined, bool mods) {
+		std::vector<std::string> names;
+		std::istringstream entries(joined);
+		for (std::string name; std::getline(entries, name, ',');) {
+			if (!LockstepSession::SimulationSetup::IsSafeName(name) || (mods && !name.ends_with(System::GetModulePackageExtension()))) {
+				failLockstepSetup("\"" + name + "\" isn't a " + (mods ? "mod" : "global script") + ".");
+			}
+			names.push_back(name);
+		}
+		return names;
+	};
 
 	for (int i = 0; i < argCount;) {
 		std::string currentArg = argValue[i];
 		bool lastArg = i + 1 == argCount;
+
+		if (!lastArg && currentArg == "-lockstep-sim-settings") {
+			if (std::string problem = g_SettingsMan.ApplySimulationSettings(argValue[++i]); !problem.empty()) {
+				failLockstepSetup(problem);
+			}
+		} else if (!lastArg && currentArg == "-lockstep-mods") {
+			lockstepMods = splitNames(argValue[++i], true);
+		} else if (!lastArg && currentArg == "-lockstep-global-scripts") {
+			lockstepGlobalScripts = splitNames(argValue[++i], false);
+		}
 
 		if (currentArg == "-cout") {
 			System::EnableLoggingToCLI();
@@ -352,6 +391,9 @@ void HandleMainArgs(int argCount, char** argValue) {
 			}
 		}
 		++i;
+	}
+	if (lockstepMods || lockstepGlobalScripts) {
+		g_SettingsMan.ApplyModsAndGlobalScripts(lockstepMods.value_or(std::vector<std::string>()), lockstepGlobalScripts.value_or(std::vector<std::string>()));
 	}
 	if (launchModeSet) {
 		g_SettingsMan.SetSkipIntro(true);
@@ -704,6 +746,11 @@ static const bool RTESetExceptionHandlers = []() {
 /// Implementation of the main function.
 /// </summary>
 int main(int argc, char** argv) {
+#if defined(_WIN32) && defined(_M_X64)
+	// The C runtime's math functions, like sin and pow, take a different path on processors with FMA3 instructions than on ones without, which can round differently.
+	// A lockstep game has to play out the same on every machine, whatever its processor, so they all take the same path.
+	_set_FMA3_enable(0);
+#endif
 	install_allegro(SYSTEM_NONE, &errno, std::atexit);
 	loadpng_init();
 

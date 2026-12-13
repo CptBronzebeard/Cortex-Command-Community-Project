@@ -2,6 +2,7 @@
 
 #include "Vector.h"
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -96,6 +97,20 @@ namespace RTE {
 		/// @param includeSceneLayers Whether to include the layers of the Scene, which are big and slow to hash.
 		/// @return The hash.
 		static uint64_t ComputeSimStateHash(bool includeSceneLayers);
+
+		static constexpr size_t c_StateHashPartCount = 7; //!< How many parts the simulation state hash is split into for telling what differs between machines.
+		using StateHashParts = std::array<uint64_t, c_StateHashPartCount>;
+
+		/// Hashes the state of the simulation in parts, so where two machines' differ tells what went differently: the main random numbers, the scripts' random numbers, the actors, the items, the particles, the activity, and the terrain.
+		/// @param includeSceneLayers Whether to include the layers of the Scene, which are big and slow to hash. The terrain's part is 0 without.
+		/// @return The hashes of the parts.
+		static StateHashParts ComputeSimStateHashParts(bool includeSceneLayers);
+
+		/// Describes which parts of two machines' simulation state hashes differ.
+		/// @param first One machine's.
+		/// @param second The other's.
+		/// @return Which parts differ, like "the actors and the particles".
+		static std::string DescribeStateHashPartDifferences(const StateHashParts& first, const StateHashParts& second);
 
 	private:
 		enum class Mode {

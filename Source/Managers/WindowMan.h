@@ -110,7 +110,7 @@ namespace RTE {
 		void UpdateImGuiScale() const;
 
 		/// Gets the interface scale in use: the one set, as far as the interface still fits the game resolution at it.
-		/// In a lockstep game the simulation lays its menus out for the default resolution, the same on every machine, so they have to fit too.
+		/// In a lockstep game the simulation lays its menus out for the default resolution, the same on every machine, so it's whatever fits that best instead.
 		/// @param resX The game resolution's width, or the current one if not given.
 		/// @param resY The game resolution's height, or the current one if not given.
 		/// @return The interface scale in use.

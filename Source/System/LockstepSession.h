@@ -1,5 +1,7 @@
 #pragma once
 
+#include "DeterminismChecker.h"
+
 #include "Constants.h"
 #include "PlayerInputFrame.h"
 
@@ -137,6 +139,33 @@ namespace RTE {
 		static LobbyInfo GetLobbyInfo();
 
 		/// What a host says about its game when asked, before joining it.
+		/// What has to be the same on every machine for the simulation to play out the same, besides the build and what the game is started with: the settings that change how it plays out, the mods and the global scripts.
+		struct SimulationSetup {
+			std::string Settings; //!< The settings that change how the simulation plays out, as SettingsMan::GetSimulationSettings() gives them.
+			std::vector<std::string> Mods; //!< The mods loaded, by module file name, sorted. The official modules always are.
+			std::vector<std::string> GlobalScripts; //!< The global scripts enabled, by preset name, sorted.
+
+			/// Gets this machine's setup.
+			static SimulationSetup GetLocal();
+
+			/// Writes it as one string, to send.
+			std::string ToString() const;
+
+			/// Reads it back from a string, checking it's nothing else.
+			/// @param text The string, as ToString() gives it.
+			/// @param setup Filled in with the setup.
+			/// @return Whether it's a setup.
+			static bool FromString(const std::string& text, SimulationSetup& setup);
+
+			/// Describes how this setup differs from another's.
+			/// @param host The other setup, the host's.
+			/// @return What's different, or an empty string if they're the same.
+			std::string DescribeDifferences(const SimulationSetup& host) const;
+
+			/// Gets whether a mod or global script name is safe to take from another machine: just the characters names have, so it can't be anything else.
+			static bool IsSafeName(const std::string& name);
+		};
+
 		struct ScenarioInfo {
 			bool Compatible = false; //!< Whether this machine can join the game, as far as its build and game resolution go.
 			std::string Incompatibility; //!< Why this machine can't join, if it can't.
@@ -144,6 +173,7 @@ namespace RTE {
 			int PlayerCount = 0; //!< How many players the game is for.
 			int JoinedCount = 0; //!< How many players have joined so far.
 			bool Started = false; //!< Whether the game has started already.
+			SimulationSetup Setup; //!< How the host's game is set up, which a joining machine starts with too.
 		};
 
 		/// Gets whether this machine kept a token to rejoin a game with, from having been in it before.
@@ -214,8 +244,8 @@ namespace RTE {
 		static bool s_FuzzInput; //!< Whether this machine plays random input instead of reading its input devices.
 
 		static std::map<int64_t, SimUpdateInput> s_Input; //!< The input that's here for the sim updates still to be run, by sim update of the game.
-		static std::map<int64_t, uint64_t> s_LocalStateHashes; //!< This machine's simulation state hash after each recent sim update of the game.
-		static std::map<int64_t, std::map<int, uint64_t>> s_RemoteStateHashes; //!< The host's record of the other machines' state hashes that it couldn't check yet, by sim update of the game and player.
+		static std::map<int64_t, DeterminismChecker::StateHashParts> s_LocalStateHashes; //!< This machine's simulation state hashes after each recent sim update of the game.
+		static std::map<int64_t, std::map<int, DeterminismChecker::StateHashParts>> s_RemoteStateHashes; //!< The host's record of the other machines' state hashes that it couldn't check yet, by sim update of the game and player.
 
 		static std::vector<std::array<PlayerInputFrame, Players::MaxPlayerCount>> s_InputHistory; //!< The host's record of everyone's input for every sim update of the game so far, for machines that rejoin. Index 0 is sim update 1.
 		static std::array<PlayerState, Players::MaxPlayerCount> s_PlayerStates; //!< Where each player is at, for the host.
@@ -270,12 +300,12 @@ namespace RTE {
 		/// @param simUpdate The sim update of the game.
 		/// @param player The player whose machine the hash is from.
 		/// @param hash The hash.
-		static void CheckRemoteStateHash(int64_t simUpdate, int player, uint64_t hash);
+		static void CheckRemoteStateHash(int64_t simUpdate, int player, const DeterminismChecker::StateHashParts& hashes);
 
 		/// Has the host put a player back in sync, by having their machine restart and catch up. If they keep desyncing, the game fails instead, as there's something that keeps it from playing out the same.
 		/// @param player The player whose machine desynced.
 		/// @param simUpdate The sim update it desynced at.
-		static void ResyncPlayer(int player, int64_t simUpdate);
+		static void ResyncPlayer(int player, int64_t simUpdate, const std::string& differences);
 
 		/// Lets a machine join as a player whose machine is gone, sending it the input of every sim update so far to catch up with.
 		/// @param player The player to rejoin as.

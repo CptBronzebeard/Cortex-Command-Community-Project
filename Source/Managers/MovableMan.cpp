@@ -685,6 +685,35 @@ void MovableMan::HashState(StateHasher& hasher) const {
 	}
 }
 
+void MovableMan::HashStateParts(StateHasher& actorsHasher, StateHasher& itemsHasher, StateHasher& particlesHasher) const {
+	auto hashMovableObject = [](StateHasher& hasher, const MovableObject* movableObject) {
+		hasher.Add(movableObject->GetUniqueID());
+		hasher.Add(movableObject->GetPos());
+		hasher.Add(movableObject->GetVel());
+		hasher.Add(movableObject->GetRotAngle());
+		hasher.Add(movableObject->GetAngularVel());
+		hasher.Add(movableObject->IsHFlipped());
+	};
+	for (const std::deque<Actor*>* actors: {&m_Actors, &m_AddedActors}) {
+		for (const Actor* actor: *actors) {
+			hashMovableObject(actorsHasher, actor);
+			actorsHasher.Add(actor->GetTeam());
+			actorsHasher.Add(actor->GetStatus());
+			actorsHasher.Add(actor->GetHealth());
+		}
+	}
+	for (const std::deque<MovableObject*>* items: {&m_Items, &m_AddedItems}) {
+		for (const MovableObject* item: *items) {
+			hashMovableObject(itemsHasher, item);
+		}
+	}
+	for (const std::deque<MovableObject*>* particles: {&m_Particles, &m_AddedParticles}) {
+		for (const MovableObject* particle: *particles) {
+			hashMovableObject(particlesHasher, particle);
+		}
+	}
+}
+
 void MovableMan::WriteActorDebugStates(std::ostream& stream, const std::string& prefix, bool includeItemsAndParticles) const {
 	if (includeItemsAndParticles) {
 		for (const std::deque<MovableObject*>* movableObjects: {&m_Items, &m_AddedItems, &m_Particles, &m_AddedParticles}) {

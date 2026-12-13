@@ -174,6 +174,15 @@ std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioIn
 	}
 	arguments = otherArguments;
 	arguments.insert(arguments.end(), scenarioArguments->begin(), scenarioArguments->end());
+	// The host's settings that change how the game plays out, mods and global scripts, so this machine's game plays out the same. They go for that run only.
+	auto join = [](const std::vector<std::string>& names) {
+		std::string joined;
+		for (const std::string& name: names) {
+			joined += (joined.empty() ? "" : ",") + name;
+		}
+		return joined;
+	};
+	arguments.insert(arguments.end(), {"-lockstep-sim-settings", info.Setup.Settings, "-lockstep-mods", join(info.Setup.Mods), "-lockstep-global-scripts", join(info.Setup.GlobalScripts)});
 	arguments.insert(arguments.end(), joinArguments.begin(), joinArguments.end());
 	return "";
 }

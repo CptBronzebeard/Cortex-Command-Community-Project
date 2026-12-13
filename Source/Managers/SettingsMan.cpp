@@ -1,4 +1,8 @@
 #include "SettingsMan.h"
+#include <sstream>
+#include <set>
+#include <map>
+#include <array>
 #include "ConsoleMan.h"
 #include "CameraMan.h"
 #include "MovableMan.h"
@@ -102,8 +106,118 @@ int SettingsMan::Initialize() {
 }
 
 void SettingsMan::UpdateSettingsFile() const {
+	// What was applied for a lockstep game isn't saved, but what the settings were before.
+	SettingsMan& settings = const_cast<SettingsMan&>(*this);
+	std::string simulationSettingsInUse;
+	std::unordered_map<std::string, bool> disabledModsInUse = m_DisabledMods;
+	std::unordered_map<std::string, bool> enabledGlobalScriptsInUse = m_EnabledGlobalScripts;
+	if (!m_SimulationSettingsBeforeLockstep.empty()) {
+		simulationSettingsInUse = GetSimulationSettings();
+		settings.ReadSimulationSettings(m_SimulationSettingsBeforeLockstep);
+	}
+	if (m_DisabledModsBeforeLockstep) {
+		settings.m_DisabledMods = *m_DisabledModsBeforeLockstep;
+	}
+	if (m_EnabledGlobalScriptsBeforeLockstep) {
+		settings.m_EnabledGlobalScripts = *m_EnabledGlobalScriptsBeforeLockstep;
+	}
+
 	Writer settingsWriter(m_SettingsPath);
 	g_SettingsMan.Save(settingsWriter);
+
+	if (!simulationSettingsInUse.empty()) {
+		settings.ReadSimulationSettings(simulationSettingsInUse);
+	}
+	settings.m_DisabledMods = disabledModsInUse;
+	settings.m_EnabledGlobalScripts = enabledGlobalScriptsInUse;
+}
+
+namespace {
+	/// The settings that change how the simulation plays out, which every machine in a lockstep game has to have the same. Ones that only change what's shown or heard, or how input is read, aren't.
+	const std::array<std::string_view, 16> c_SimulationSettingNames = {
+	    "DeltaTime", "MaxUnheldItems", "EnableParticleSettling", "EnableMOSubtraction", "ScrapCompactingHeight", "PathFinderGridNodeSize", "AIUpdateInterval", "RecommendedMOIDCount",
+	    "EnableCrabBombs", "CrabBombThreshold", "AutomaticGoldDeposit", "EndlessMode", "ShowForeignItems", "SmartBuyMenuNavigation", "SubPieMenuHoverOpenDelay", "DisableLuaJIT"};
+} // namespace
+
+std::string SettingsMan::GetSimulationSettings() const {
+	// The settings as they'd be saved, which is how they're read back too.
+	auto stream = std::make_unique<std::ostringstream>();
+	std::ostringstream* text = stream.get();
+	Writer writer(std::move(stream));
+	Save(writer);
+	std::map<std::string, std::string, std::less<>> values;
+	std::istringstream lines(text->str());
+	for (std::string line; std::getline(lines, line);) {
+		size_t equals = line.find('=');
+		if (equals == std::string::npos) {
+			continue;
+		}
+		auto trim = [](std::string value) {
+			value.erase(0, value.find_first_not_of(" \t\r"));
+			value.erase(value.find_last_not_of(" \t\r") + 1);
+			return value;
+		};
+		values[trim(line.substr(0, equals))] = trim(line.substr(equals + 1));
+	}
+	std::string settings;
+	for (std::string_view name: c_SimulationSettingNames) {
+		if (auto value = values.find(name); value != values.end()) {
+			settings += (settings.empty() ? "" : ";") + std::string(name) + "=" + value->second;
+		}
+	}
+	return settings;
+}
+
+std::string SettingsMan::ReadSimulationSettings(const std::string& simulationSettings) {
+	std::string settingsText = "SettingsMan\n";
+	std::istringstream entries(simulationSettings);
+	for (std::string entry; std::getline(entries, entry, ';');) {
+		size_t equals = entry.find('=');
+		if (equals == std::string::npos) {
+			return "\"" + entry + "\" isn't a setting.";
+		}
+		std::string name = entry.substr(0, equals);
+		std::string value = entry.substr(equals + 1);
+		if (std::find(c_SimulationSettingNames.begin(), c_SimulationSettingNames.end(), name) == c_SimulationSettingNames.end()) {
+			return "\"" + name + "\" isn't a setting that changes how the simulation plays out.";
+		}
+		// Only numbers, which is all these are, so nothing else can be slipped in.
+		if (value.empty() || value.size() > 24 || value.find_first_not_of("0123456789.-+eE") != std::string::npos) {
+			return "\"" + value + "\" isn't a value " + name + " can have.";
+		}
+		settingsText += "\t" + name + " = " + value + "\n";
+	}
+	Reader reader(std::make_unique<std::istringstream>(settingsText), "the lockstep game's simulation settings");
+	Serializable::Create(reader, true, false);
+	return "";
+}
+
+std::string SettingsMan::ApplySimulationSettings(const std::string& simulationSettings) {
+	std::string settingsBefore = GetSimulationSettings();
+	if (std::string problem = ReadSimulationSettings(simulationSettings); !problem.empty()) {
+		ReadSimulationSettings(settingsBefore);
+		return problem;
+	}
+	if (m_SimulationSettingsBeforeLockstep.empty()) {
+		m_SimulationSettingsBeforeLockstep = settingsBefore;
+	}
+	return "";
+}
+
+void SettingsMan::ApplyModsAndGlobalScripts(const std::vector<std::string>& enabledMods, const std::vector<std::string>& enabledGlobalScripts) {
+	if (!m_DisabledModsBeforeLockstep) {
+		m_DisabledModsBeforeLockstep = m_DisabledMods;
+	}
+	if (!m_EnabledGlobalScriptsBeforeLockstep) {
+		m_EnabledGlobalScriptsBeforeLockstep = m_EnabledGlobalScripts;
+	}
+	// Every mod there is counts as disabled, but for the host's, which PresetMan checks for each one it finds as it loads them.
+	m_LockstepEnabledMods = std::set<std::string>(enabledMods.begin(), enabledMods.end());
+	m_LockstepModsSet = true;
+	m_EnabledGlobalScripts.clear();
+	for (const std::string& globalScript: enabledGlobalScripts) {
+		m_EnabledGlobalScripts[globalScript] = true;
+	}
 }
 
 bool SettingsMan::GetForceImmediatePathingRequestCompletion() const {

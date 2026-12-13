@@ -372,6 +372,10 @@ namespace RTE {
 		/// @param scale How much bigger to draw it, as the interface is scaled up.
 		void DrawCarouselMode(BITMAP* targetBitmap, const Vector& drawPos, float scale) const;
 
+		/// Places the full mode menu, and sizes it as it opens and closes.
+		/// @param topLeft Where its top left corner goes, when it's fully open.
+		void PlaceFullModeBox(const Vector& topLeft) const;
+
 		/// Draws the InventoryMenuGUI when it's in Full MenuMode.
 		/// @param targetBitmap A pointer to a BITMAP to draw on. Generally a screen BITMAP.
 		/// @param drawPos The position at which to draw the GUI.

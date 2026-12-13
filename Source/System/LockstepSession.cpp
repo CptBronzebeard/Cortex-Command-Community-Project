@@ -10,6 +10,9 @@
 #include "InputReplay.h"
 #include "RTEError.h"
 #include "System.h"
+#include "DataModule.h"
+#include "SettingsMan.h"
+#include "PresetMan.h"
 
 #include <array>
 #include <chrono>
@@ -23,6 +26,8 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <cctype>
+#include <map>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -55,8 +60,8 @@ int64_t LockstepSession::s_StartSimUpdate = 0;
 std::vector<std::string> LockstepSession::s_RelaunchCommand;
 bool LockstepSession::s_FuzzInput = false;
 std::map<int64_t, LockstepSession::SimUpdateInput> LockstepSession::s_Input;
-std::map<int64_t, uint64_t> LockstepSession::s_LocalStateHashes;
-std::map<int64_t, std::map<int, uint64_t>> LockstepSession::s_RemoteStateHashes;
+std::map<int64_t, DeterminismChecker::StateHashParts> LockstepSession::s_LocalStateHashes;
+std::map<int64_t, std::map<int, DeterminismChecker::StateHashParts>> LockstepSession::s_RemoteStateHashes;
 std::vector<std::array<PlayerInputFrame, Players::MaxPlayerCount>> LockstepSession::s_InputHistory;
 std::array<LockstepSession::PlayerState, Players::MaxPlayerCount> LockstepSession::s_PlayerStates;
 std::array<int64_t, Players::MaxPlayerCount> LockstepSession::s_PlayerLiveFrom;
@@ -83,8 +88,8 @@ namespace {
 		LockstepStart, //!< The host starts the game, as every player has joined: the machine's input delay.
 		LockstepInput, //!< A joining machine's input for a sim update: the sim update, the input frame.
 		LockstepSimUpdateInput, //!< The host sends everyone's input for a sim update: the sim update, an input frame for each player.
-		LockstepStateHash, //!< A joining machine's simulation state hash after a sim update: the sim update, the hash.
-		LockstepResync, //!< The host tells a machine that desynced to restart and catch up: the sim update it desynced at.
+		LockstepStateHash, //!< A joining machine's simulation state hashes after a sim update: the sim update, then the hash of each part (see DeterminismChecker::ComputeSimStateHashParts()).
+		LockstepResync, //!< The host tells a machine that desynced to restart and catch up: the sim update it desynced at, and which parts of its state differed.
 		LockstepRejoin, //!< The host lets a machine rejoin a game that's going: the input delay, how many sim updates of input it'll send to catch up with.
 		LockstepInputHistory, //!< The host sends a rejoining machine input to catch up with: the first sim update, how many there are, an input frame for each player of each.
 		LockstepCaughtUp, //!< A rejoined or unpaused machine has caught up with the host: the last sim update it ran.
@@ -94,7 +99,7 @@ namespace {
 	};
 	static_assert(ID_USER_PACKET_ENUM + 100 + 13 <= 255, "Lockstep message IDs don't fit in a byte!");
 
-	constexpr uint32_t c_ProtocolVersion = 8; //!< Changes whenever the messages or the input frames change.
+	constexpr uint32_t c_ProtocolVersion = 9; //!< Changes whenever the messages or the input frames change.
 	constexpr int64_t c_MaxHistorySimUpdates = 60LL * 60 * 60 * 24; //!< The most sim updates of input a rejoining machine takes from the host to catch up with, a day's worth. It keeps a misbehaving host from making it take any amount.
 	constexpr int64_t c_SceneLayerHashInterval = 300; //!< How many sim updates to go between including the scene's layers in the state hash, as they're big.
 	constexpr int64_t c_StateHashesKept = 600; //!< How many sim updates' worth of this machine's state hashes to keep, for checking the others' against.
@@ -216,6 +221,10 @@ namespace {
 	}
 
 	void SendNow(const std::string& data, const RakNet::AddressOrGUID& to, bool broadcast) {
+		// The peer's gone after restarting failed, with the game failed too.
+		if (!s_Peer) {
+			return;
+		}
 		// Input is what the game waits on, so it goes out right away, rather than with RakNet's next update, which can be up to 10 ms later.
 		bool urgent = !data.empty() && (static_cast<unsigned char>(data[0]) == LockstepInput || static_cast<unsigned char>(data[0]) == LockstepSimUpdateInput);
 		s_Peer->Send(data.data(), static_cast<int>(data.size()), urgent ? IMMEDIATE_PRIORITY : HIGH_PRIORITY, RELIABLE_ORDERED, 0, to, broadcast);
@@ -468,6 +477,109 @@ void LockstepSession::SetRendezvousStatus(const std::string& status) {
 	std::cerr << "Lockstep: " << status << std::endl;
 }
 
+LockstepSession::SimulationSetup LockstepSession::SimulationSetup::GetLocal() {
+	SimulationSetup setup;
+	setup.Settings = g_SettingsMan.GetSimulationSettings();
+	for (int module = 0; module < g_PresetMan.GetTotalModuleCount(); ++module) {
+		if (const DataModule* dataModule = g_PresetMan.GetDataModule(module)) {
+			const std::string& moduleName = dataModule->GetFileName();
+			if (!g_PresetMan.IsModuleOfficial(moduleName) && !g_PresetMan.IsModuleUserdata(moduleName)) {
+				setup.Mods.push_back(moduleName);
+			}
+		}
+	}
+	for (const auto& [globalScript, enabled]: g_SettingsMan.GetEnabledGlobalScriptMap()) {
+		if (enabled) {
+			setup.GlobalScripts.push_back(globalScript);
+		}
+	}
+	std::sort(setup.Mods.begin(), setup.Mods.end());
+	std::sort(setup.GlobalScripts.begin(), setup.GlobalScripts.end());
+	return setup;
+}
+
+std::string LockstepSession::SimulationSetup::ToString() const {
+	auto join = [](const std::vector<std::string>& names) {
+		std::string joined;
+		for (const std::string& name: names) {
+			joined += (joined.empty() ? "" : ",") + name;
+		}
+		return joined;
+	};
+	return Settings + "\n" + join(Mods) + "\n" + join(GlobalScripts);
+}
+
+bool LockstepSession::SimulationSetup::IsSafeName(const std::string& name) {
+	return !name.empty() && name.size() <= 128 && name.front() != '-' && std::all_of(name.begin(), name.end(), [](char character) { return std::isalnum(static_cast<unsigned char>(character)) || std::string_view(" ._-()&'!").find(character) != std::string_view::npos; });
+}
+
+bool LockstepSession::SimulationSetup::FromString(const std::string& text, SimulationSetup& setup) {
+	setup = SimulationSetup();
+	std::istringstream lines(text);
+	std::string modsText;
+	std::string globalScriptsText;
+	if (!std::getline(lines, setup.Settings) || !std::getline(lines, modsText)) {
+		return false;
+	}
+	std::getline(lines, globalScriptsText);
+	auto split = [](const std::string& joined, std::vector<std::string>& names) {
+		std::istringstream entries(joined);
+		for (std::string name; std::getline(entries, name, ',');) {
+			if (!IsSafeName(name)) {
+				return false;
+			}
+			names.push_back(name);
+		}
+		return true;
+	};
+	// The settings are just names and numbers, which SettingsMan checks closer when they're applied.
+	bool settingsLookRight = setup.Settings.size() <= 4096 && std::all_of(setup.Settings.begin(), setup.Settings.end(), [](char character) { return std::isalnum(static_cast<unsigned char>(character)) || std::string_view("=;.-+").find(character) != std::string_view::npos; });
+	return settingsLookRight && split(modsText, setup.Mods) && split(globalScriptsText, setup.GlobalScripts);
+}
+
+std::string LockstepSession::SimulationSetup::DescribeDifferences(const SimulationSetup& host) const {
+	auto toMap = [](const std::string& settings) {
+		std::map<std::string, std::string> values;
+		std::istringstream entries(settings);
+		for (std::string entry; std::getline(entries, entry, ';');) {
+			size_t equals = entry.find('=');
+			values[entry.substr(0, equals)] = equals == std::string::npos ? "" : entry.substr(equals + 1);
+		}
+		return values;
+	};
+	std::string differences;
+	auto add = [&differences](const std::string& difference) {
+		differences += (differences.empty() ? "" : " ") + difference;
+	};
+	std::map<std::string, std::string> settings = toMap(Settings);
+	for (const auto& [name, hostValue]: toMap(host.Settings)) {
+		if (auto value = settings.find(name); value == settings.end() || value->second != hostValue) {
+			add("The setting " + name + " is " + (value == settings.end() ? std::string("missing") : value->second) + " here, but " + hostValue + " on the host.");
+		}
+	}
+	for (const std::string& mod: host.Mods) {
+		if (!std::binary_search(Mods.begin(), Mods.end(), mod)) {
+			add("The host has the mod " + mod + ", which isn't loaded here.");
+		}
+	}
+	for (const std::string& mod: Mods) {
+		if (!std::binary_search(host.Mods.begin(), host.Mods.end(), mod)) {
+			add("The mod " + mod + " is loaded here, but not on the host.");
+		}
+	}
+	for (const std::string& globalScript: host.GlobalScripts) {
+		if (!std::binary_search(GlobalScripts.begin(), GlobalScripts.end(), globalScript)) {
+			add("The host has the global script " + globalScript + " enabled, which isn't here.");
+		}
+	}
+	for (const std::string& globalScript: GlobalScripts) {
+		if (!std::binary_search(host.GlobalScripts.begin(), host.GlobalScripts.end(), globalScript)) {
+			add("The global script " + globalScript + " is enabled here, but not on the host.");
+		}
+	}
+	return differences;
+}
+
 std::string LockstepSession::GetBuildID() {
 	std::string os;
 #if defined(_WIN32)
@@ -684,7 +796,15 @@ void LockstepSession::Update() {
 		return;
 	}
 
-	for (RakNet::Packet* packet = s_Peer->Receive(); packet && !s_Failed; s_Peer->DeallocatePacket(packet), packet = s_Peer->Receive()) {
+	// Handling a packet can restart the game, which shuts the peer down before restarting, and if restarting fails, the peer, and the packet with it, is gone.
+	auto nextPacket = [](RakNet::Packet* handledPacket) -> RakNet::Packet* {
+		if (!s_Peer) {
+			return nullptr;
+		}
+		s_Peer->DeallocatePacket(handledPacket);
+		return s_Failed ? nullptr : s_Peer->Receive();
+	};
+	for (RakNet::Packet* packet = s_Peer->Receive(); packet; packet = nextPacket(packet)) {
 		// Getting through to the host by game code comes first.
 		if (s_Role == Role::Client && s_JoinConnector.HandlePacket(packet)) {
 			if (s_JoinConnector.GetState() == RendezvousConnector::State::Failed) {
@@ -742,7 +862,7 @@ void LockstepSession::Update() {
 			case ID_CONNECTION_REQUEST_ACCEPTED:
 				if (s_Role == Role::Client) {
 					s_HostGUID = packet->guid;
-					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(s_RejoinToken), s_HostGUID);
+					Send(MessageWriter(LockstepHello).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(s_RejoinToken).WriteString(SimulationSetup::GetLocal().ToString()), s_HostGUID);
 				}
 				break;
 			case ID_CONNECTION_ATTEMPT_FAILED:
@@ -833,6 +953,8 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 			static_cast<void>(reader.Read<int32_t>());
 			static_cast<void>(reader.Read<int32_t>());
 			uint64_t rejoinToken = reader.Read<uint64_t>();
+			std::string setupText = reader.ReadString();
+			SimulationSetup setup;
 			std::string rejection;
 			if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
 				rejection = "It runs a different version of the lockstep protocol.";
@@ -840,6 +962,10 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 				rejection = "It runs a different build of the game (" + buildID + " here, " + GetBuildID() + " on the host), which could play out differently.";
 			} else if (scenario != s_Scenario) {
 				rejection = "It was started with different arguments.\nIt has:\n" + scenario + "The host has:\n" + s_Scenario;
+			} else if (!SimulationSetup::FromString(setupText, setup)) {
+				rejection = "It sent a broken description of how its game is set up.";
+			} else if (std::string differences = setup.DescribeDifferences(SimulationSetup::GetLocal()); !differences.empty()) {
+				rejection = "Its game is set up differently from the host's, which would make it play out differently. " + differences;
 			} else if (playerOfSender() != Players::NoPlayer && s_PlayerStates[playerOfSender()] != PlayerState::Away) {
 				rejection = "It has already joined.";
 			}
@@ -993,7 +1119,10 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		}
 		case LockstepStateHash: {
 			int64_t simUpdate = reader.Read<int64_t>();
-			uint64_t hash = reader.Read<uint64_t>();
+			DeterminismChecker::StateHashParts hash;
+			for (uint64_t& part: hash) {
+				part = reader.Read<uint64_t>();
+			}
 			int player = playerOfSender();
 			if (reader.IsValid() && player != Players::NoPlayer && simUpdate <= GetGameSimUpdate() + c_MaxSimUpdatesAhead) {
 				s_PlayerProgress[player] = std::max(s_PlayerProgress[player], simUpdate);
@@ -1020,7 +1149,7 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		case LockstepQuery: {
 			// Anyone can ask, as it's what lets them start the game the same way to join it. They disconnect once they have the answer.
 			int joinedCount = static_cast<int>(std::count_if(s_PlayerStates.begin(), s_PlayerStates.begin() + s_PlayerCount, [](PlayerState state) { return state != PlayerState::NotJoined; }));
-			Send(MessageWriter(LockstepScenarioInfo).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(static_cast<int32_t>(s_PlayerCount)).Write(static_cast<int32_t>(joinedCount)).Write(static_cast<uint8_t>(s_Started ? 1 : 0)), senderGUID);
+			Send(MessageWriter(LockstepScenarioInfo).Write(c_ProtocolVersion).WriteString(GetBuildID()).WriteString(s_Scenario).Write(static_cast<int32_t>(g_WindowMan.GetResX())).Write(static_cast<int32_t>(g_WindowMan.GetResY())).Write(static_cast<int32_t>(s_PlayerCount)).Write(static_cast<int32_t>(joinedCount)).Write(static_cast<uint8_t>(s_Started ? 1 : 0)).WriteString(SimulationSetup::GetLocal().ToString()), senderGUID);
 			break;
 		}
 		case LockstepPause: {
@@ -1036,7 +1165,10 @@ void LockstepSession::HandleMessage(const unsigned char* data, size_t size, uint
 		}
 		case LockstepResync: {
 			int64_t simUpdate = reader.Read<int64_t>();
-			std::cerr << "Lockstep: this machine's game stopped matching the host's at sim update " << simUpdate << ", so it's restarting to catch up again." << std::endl;
+			std::string differences = reader.ReadString();
+			// Said on the console too, so it's in the log if anything goes wrong after.
+			g_ConsoleMan.PrintString("SYSTEM: This machine's game stopped matching the host's at sim update " + std::to_string(simUpdate) + ", in " + differences + ". Restarting to catch up again.");
+			std::cerr << "Lockstep: this machine's game stopped matching the host's at sim update " << simUpdate << " in " << differences << ", so it's restarting to catch up again." << std::endl;
 			Relaunch();
 			break;
 		}
@@ -1191,14 +1323,19 @@ void LockstepSession::EndSimUpdate() {
 		return std::make_pair<int64_t, int64_t>(std::atoll(setting), std::atoll(std::strchr(setting, ':') + 1));
 	}();
 
-	uint64_t hash = DeterminismChecker::ComputeSimStateHash(simUpdate % c_SceneLayerHashInterval == 0);
+	DeterminismChecker::StateHashParts hash = DeterminismChecker::ComputeSimStateHashParts(simUpdate % c_SceneLayerHashInterval == 0);
 	s_LocalStateHashes[simUpdate] = hash;
 	s_LocalStateHashes.erase(s_LocalStateHashes.begin(), s_LocalStateHashes.lower_bound(simUpdate - c_StateHashesKept));
 
 	if (s_Role == Role::Client) {
 		// A catching up machine only tells the host how far it's got now and then, as it runs through sim updates far faster than they'd be worth checking.
 		if (!s_CatchingUp || simUpdate % c_CatchingUpStateHashInterval == 0) {
-			Send(MessageWriter(LockstepStateHash).Write(simUpdate).Write(hash), s_HostGUID);
+			MessageWriter message(LockstepStateHash);
+			message.Write(simUpdate);
+			for (uint64_t part: hash) {
+				message.Write(part);
+			}
+			Send(message, s_HostGUID);
 		}
 		if (simUpdate == pauseAt.first) {
 			OnLocalPause();
@@ -1210,7 +1347,7 @@ void LockstepSession::EndSimUpdate() {
 			OnLocalResume();
 		}
 	} else if (auto remoteHashes = s_RemoteStateHashes.find(simUpdate); remoteHashes != s_RemoteStateHashes.end()) {
-		std::map<int, uint64_t> hashesToCheck = std::move(remoteHashes->second);
+		std::map<int, DeterminismChecker::StateHashParts> hashesToCheck = std::move(remoteHashes->second);
 		s_RemoteStateHashes.erase(remoteHashes);
 		for (const auto& [player, remoteHash]: hashesToCheck) {
 			if (s_PlayerStates[player] == PlayerState::Live) {
@@ -1220,7 +1357,7 @@ void LockstepSession::EndSimUpdate() {
 	}
 }
 
-void LockstepSession::CheckRemoteStateHash(int64_t simUpdate, int player, uint64_t hash) {
+void LockstepSession::CheckRemoteStateHash(int64_t simUpdate, int player, const DeterminismChecker::StateHashParts& hash) {
 	auto localHash = s_LocalStateHashes.find(simUpdate);
 	if (localHash == s_LocalStateHashes.end()) {
 		// The host hasn't got to this sim update yet, so it gets checked when it does. Anything too old to check is just dropped, and so is anything too far ahead to be real, as the other machines can't get ahead of the host.
@@ -1230,11 +1367,11 @@ void LockstepSession::CheckRemoteStateHash(int64_t simUpdate, int player, uint64
 		return;
 	}
 	if (localHash->second != hash) {
-		ResyncPlayer(player, simUpdate);
+		ResyncPlayer(player, simUpdate, DeterminismChecker::DescribeStateHashPartDifferences(localHash->second, hash));
 	}
 }
 
-void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
+void LockstepSession::ResyncPlayer(int player, int64_t simUpdate, const std::string& differences) {
 	// A machine that keeps desyncing has something that keeps it from playing out the same, which catching up again won't fix.
 	int64_t now = GetRealTimeMS();
 	std::vector<int64_t>& resyncTimes = s_PlayerResyncTimes[player];
@@ -1242,7 +1379,7 @@ void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
 	resyncTimes.push_back(now);
 	if (static_cast<int>(resyncTimes.size()) > c_MaxResyncs) {
 		// Catching up again won't fix whatever keeps it from playing out the same, so it's dropped from the game for good, and the others play on.
-		g_ConsoleMan.PrintString("ERROR: Player " + std::to_string(player + 1) + "'s game keeps desyncing from the host's, most recently at sim update " + std::to_string(simUpdate) + ", so they're out of the game.");
+		g_ConsoleMan.PrintString("ERROR: Player " + std::to_string(player + 1) + "'s game keeps desyncing from the host's, most recently at sim update " + std::to_string(simUpdate) + " in " + differences + ", so they're out of the game.");
 		std::cerr << "Lockstep: player " << player + 1 << " keeps desyncing, dropping them from the game." << std::endl;
 		s_PlayerStates[player] = PlayerState::Away;
 		s_PlayerRejoinTokens[player] = 0;
@@ -1255,9 +1392,9 @@ void LockstepSession::ResyncPlayer(int player, int64_t simUpdate) {
 		return;
 	}
 
-	g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + "'s game stopped matching the host's at sim update " + std::to_string(simUpdate) + ". They're restarting to catch up again.");
-	std::cerr << "Lockstep: player " << player + 1 << " desynced at sim update " << simUpdate << ", having them restart and catch up." << std::endl;
-	Send(MessageWriter(LockstepResync).Write(simUpdate), s_PlayerGUIDs[player]);
+	g_ConsoleMan.PrintString("SYSTEM: Player " + std::to_string(player + 1) + "'s game stopped matching the host's at sim update " + std::to_string(simUpdate) + ", in " + differences + ". They're restarting to catch up again.");
+	std::cerr << "Lockstep: player " << player + 1 << " desynced at sim update " << simUpdate << " in " << differences << ", having them restart and catch up." << std::endl;
+	Send(MessageWriter(LockstepResync).Write(simUpdate).WriteString(differences), s_PlayerGUIDs[player]);
 
 	// The game goes on without them until they're back. Whatever input of theirs came in for later on is dropped, as it's from a game that went wrong.
 	s_PlayerStates[player] = PlayerState::Away;
@@ -1329,8 +1466,15 @@ std::string LockstepSession::ExecuteCommandLine(std::vector<std::string> command
 	std::cerr << std::flush;
 	std::vector<std::string> relaunchArguments = std::move(commandLine);
 #ifdef _WIN32
-	// _execv joins the arguments together with spaces, without quoting them, so ones with spaces in them, like "Dummy Assault", get quoted here the way the C runtime splits them up again.
-	for (size_t i = 1; i < relaunchArguments.size(); ++i) {
+	// The program's own path, rather than the first argument it was started with, which may not be a path to it that works from here, or at all once it's been restarted once.
+	std::string programPath = relaunchArguments[0];
+	if (char* fullProgramPath = nullptr; _get_pgmptr(&fullProgramPath) == 0 && fullProgramPath && fullProgramPath[0] != '\0') {
+		programPath = fullProgramPath;
+	}
+	relaunchArguments[0] = programPath;
+	// _execv joins the arguments together with spaces, without quoting them, so ones with spaces in them, like "Dummy Assault" or the program's path, "Cortex Command.exe", get quoted here the way the C runtime splits them up again.
+	// The program's path too, or the restarted program would get its first argument cut off at the space, and couldn't restart itself again.
+	for (size_t i = 0; i < relaunchArguments.size(); ++i) {
 		const std::string& argument = relaunchArguments[i];
 		if (!argument.empty() && argument.find_first_of(" \t\"") == std::string::npos) {
 			continue;
@@ -1361,7 +1505,7 @@ std::string LockstepSession::ExecuteCommandLine(std::vector<std::string> command
 	}
 	arguments.push_back(nullptr);
 #ifdef _WIN32
-	_execv(arguments[0], arguments.data());
+	_execv(programPath.c_str(), arguments.data());
 #else
 	execv(arguments[0], arguments.data());
 #endif
@@ -1497,10 +1641,13 @@ int LockstepSession::PollScenarioQuery(ScenarioInfo& info, std::string& error) {
 				info.PlayerCount = reader.Read<int32_t>();
 				info.JoinedCount = reader.Read<int32_t>();
 				info.Started = reader.Read<uint8_t>() != 0;
+				std::string setupText = reader.ReadString();
 				if (!reader.IsValid() || protocolVersion != c_ProtocolVersion) {
 					info.Incompatibility = "The host runs a different version of the game.";
 				} else if (buildID != GetBuildID()) {
 					info.Incompatibility = "The host runs a different build of the game (" + buildID + ", this is " + GetBuildID() + "). Everyone has to play the same release on the same OS.";
+				} else if (!SimulationSetup::FromString(setupText, info.Setup)) {
+					info.Incompatibility = "The host sent a broken description of how its game is set up.";
 				}
 				// The game resolutions can differ, as everything the simulation lays out goes by a set resolution in a lockstep game. See FrameMan::GetSimUIResX().
 				static_cast<void>(resX);

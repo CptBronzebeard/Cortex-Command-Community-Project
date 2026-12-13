@@ -4,6 +4,10 @@
 #include "Singleton.h"
 
 #include <list>
+#include <set>
+#include <vector>
+#include <string>
+#include <optional>
 #include <cmath>
 #include <algorithm>
 
@@ -42,6 +46,20 @@ namespace RTE {
 
 		/// Overwrites the settings file to save changes made from within the game.
 		void UpdateSettingsFile() const;
+
+		/// Gets the settings that change how the simulation plays out, which every machine in a lockstep game has to have the same, as "Name=value;Name=value".
+		/// @return The settings that change how the simulation plays out.
+		std::string GetSimulationSettings() const;
+
+		/// Sets the settings that change how the simulation plays out to those of a lockstep game's host, for this run only: they don't get saved to the settings file.
+		/// @param simulationSettings The settings, as GetSimulationSettings() gives them.
+		/// @return What's wrong with them, or an empty string if they were set.
+		std::string ApplySimulationSettings(const std::string& simulationSettings);
+
+		/// Sets which mods are enabled and which global scripts, to those of a lockstep game's host, for this run only: they don't get saved to the settings file. Has to be done before the data modules are loaded.
+		/// @param enabledMods The mods the host has enabled, by their module file names, like "MyMod.rte". The official modules are always enabled.
+		/// @param enabledGlobalScripts The global scripts the host has enabled, by their preset names.
+		void ApplyModsAndGlobalScripts(const std::vector<std::string>& enabledMods, const std::vector<std::string>& enabledGlobalScripts);
 #pragma endregion
 
 #pragma region Engine Settings
@@ -273,7 +291,13 @@ namespace RTE {
 		/// Gets whether the specified mod is disabled in the settings.
 		/// @param modModule Mod to check.
 		/// @return Whether the mod is disabled via settings.
-		bool IsModDisabled(const std::string& modModule) const { return (m_DisabledMods.find(modModule) != m_DisabledMods.end()) ? m_DisabledMods.at(modModule) : false; }
+		bool IsModDisabled(const std::string& modModule) const {
+			// In a lockstep game, the mods are the host's.
+			if (m_LockstepModsSet) {
+				return !m_LockstepEnabledMods.contains(modModule);
+			}
+			return (m_DisabledMods.find(modModule) != m_DisabledMods.end()) ? m_DisabledMods.at(modModule) : false;
+		}
 
 		/// Gets the map of global scripts which are enabled.
 		/// @return Map of global scripts which are enabled.
@@ -415,6 +439,18 @@ namespace RTE {
 		std::list<std::string> m_VisibleAssemblyGroupsList; //!< List of assemblies groups always shown in editors.
 		std::unordered_map<std::string, bool> m_DisabledMods; //!< Map of the module names we disabled.
 		std::unordered_map<std::string, bool> m_EnabledGlobalScripts; //!< Map of the global script names we enabled.
+
+		/// What the settings applied for a lockstep game were before, to be saved to the settings file in their place, so a game doesn't change them for good.
+		std::string m_SimulationSettingsBeforeLockstep;
+		std::optional<std::unordered_map<std::string, bool>> m_DisabledModsBeforeLockstep;
+		std::optional<std::unordered_map<std::string, bool>> m_EnabledGlobalScriptsBeforeLockstep;
+		bool m_LockstepModsSet = false; //!< Whether the mods are a lockstep game's host's, in m_LockstepEnabledMods, rather than the ones set here.
+		std::set<std::string> m_LockstepEnabledMods; //!< The mods a lockstep game's host has enabled, by module file name.
+
+		/// Reads settings that change how the simulation plays out, as GetSimulationSettings() gives them, checking they're nothing else.
+		/// @param simulationSettings The settings.
+		/// @return What's wrong with them, or an empty string if they were read.
+		std::string ReadSimulationSettings(const std::string& simulationSettings);
 
 	private:
 		static const std::string c_ClassName; //!< A string with the friendly-formatted type name of this.
