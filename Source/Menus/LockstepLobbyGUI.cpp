@@ -8,11 +8,16 @@
 #include "InputReplay.h"
 #include "LockstepSession.h"
 #include "Scene.h"
+#include "System.h"
+
+#include "LockstepRendezvousProtocol.h"
 
 #include "GUI/imgui/imgui.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <fstream>
 #include <thread>
 
 using namespace RTE;
@@ -25,6 +30,10 @@ int LockstepLobbyGUI::s_SelectedScene = 0;
 int LockstepLobbyGUI::s_PlayerCount = 2;
 int LockstepLobbyGUI::s_Port = LockstepSession::c_DefaultPort;
 char LockstepLobbyGUI::s_JoinAddress[128] = "127.0.0.1";
+char LockstepLobbyGUI::s_RendezvousServer[128] = "";
+bool LockstepLobbyGUI::s_RendezvousServerLoaded = false;
+std::vector<std::string> LockstepLobbyGUI::s_AskedJoinArguments;
+std::string LockstepLobbyGUI::s_AskedTokenKey;
 bool LockstepLobbyGUI::s_AskingHost = false;
 std::string LockstepLobbyGUI::s_AskedAddress;
 
@@ -97,15 +106,46 @@ bool LockstepLobbyGUI::SplitAddress(const std::string& address, std::string& hos
 	return !host.empty();
 }
 
-std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioInfo& info, const std::string& address, const std::vector<std::string>& otherArguments, std::vector<std::string>& arguments) {
-	if (!info.Compatible) {
-		return info.Incompatibility;
+std::string LockstepLobbyGUI::GetRendezvousServerFilePath() {
+	return System::GetUserdataDirectory() + "LockstepRendezvousServer.txt";
+}
+
+std::string LockstepLobbyGUI::StartAskingHost(const std::string& target, const std::string& rendezvousServer, std::vector<std::string>& joinArguments, std::string& tokenKey) {
+	std::string trimmedTarget = target;
+	trimmedTarget.erase(std::remove_if(trimmedTarget.begin(), trimmedTarget.end(), [](char character) { return character == ' ' || character == '\t'; }), trimmedTarget.end());
+	// Something that looks like a game code is one if there's a rendezvous server to look it up with, and otherwise a host name, which could be a word like "server".
+	if (LockstepRendezvous::IsGameCode(trimmedTarget) && !rendezvousServer.empty()) {
+		std::string gameCode = LockstepRendezvous::NormalizeGameCode(trimmedTarget);
+		if (!LockstepSession::StartScenarioQueryByCode(gameCode, rendezvousServer)) {
+			return "Couldn't start asking the rendezvous server " + rendezvousServer + " about the game " + gameCode + ".";
+		}
+		joinArguments = {"-lockstep-join-code", gameCode, "-lockstep-rendezvous", rendezvousServer};
+		tokenKey = "code " + gameCode + " at " + rendezvousServer;
+		return "";
 	}
 	std::string host;
 	unsigned short port;
-	SplitAddress(address, host, port);
+	if (!SplitAddress(trimmedTarget, host, port)) {
+		return "\"" + target + "\" isn't an address or game code to join.";
+	}
+	if (!LockstepSession::StartScenarioQuery(host, port)) {
+		std::string problem = "Couldn't start asking the host at " + target + " about its game.";
+		if (LockstepRendezvous::IsGameCode(trimmedTarget)) {
+			problem += " To join by game code, set the rendezvous server the host uses.";
+		}
+		return problem;
+	}
+	joinArguments = {"-lockstep-join", host + ":" + std::to_string(port)};
+	tokenKey = host + ":" + std::to_string(port);
+	return "";
+}
+
+std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioInfo& info, const std::vector<std::string>& joinArguments, const std::string& tokenKey, const std::vector<std::string>& otherArguments, std::vector<std::string>& arguments) {
+	if (!info.Compatible) {
+		return info.Incompatibility;
+	}
 	// A game that's going can only be rejoined, by a machine that was in it.
-	if (info.Started && !LockstepSession::HasKeptRejoinToken(host + ":" + std::to_string(port), info.Scenario)) {
+	if (info.Started && !LockstepSession::HasKeptRejoinToken(tokenKey, info.Scenario)) {
 		return "That game has already started, and only players who were in it can rejoin.";
 	}
 	if (!info.Started && info.JoinedCount >= info.PlayerCount) {
@@ -125,19 +165,15 @@ std::string LockstepLobbyGUI::GetJoinArguments(const LockstepSession::ScenarioIn
 	}
 	arguments = otherArguments;
 	arguments.insert(arguments.end(), scenarioArguments->begin(), scenarioArguments->end());
-	arguments.push_back("-lockstep-join");
-	arguments.push_back(host + ":" + std::to_string(port));
+	arguments.insert(arguments.end(), joinArguments.begin(), joinArguments.end());
 	return "";
 }
 
-std::string LockstepLobbyGUI::JoinByAddress(const std::string& address, const std::vector<std::string>& otherArguments) {
-	std::string host;
-	unsigned short port;
-	if (!SplitAddress(address, host, port)) {
-		return "\"" + address + "\" isn't an address to join.";
-	}
-	if (!LockstepSession::StartScenarioQuery(host, port)) {
-		return "Couldn't start asking the host at " + address + " about its game.";
+std::string LockstepLobbyGUI::JoinByAddress(const std::string& target, const std::string& rendezvousServer, const std::vector<std::string>& otherArguments) {
+	std::vector<std::string> joinArguments;
+	std::string tokenKey;
+	if (std::string problem = StartAskingHost(target, rendezvousServer, joinArguments, tokenKey); !problem.empty()) {
+		return problem;
 	}
 	LockstepSession::ScenarioInfo info;
 	std::string error;
@@ -149,7 +185,7 @@ std::string LockstepLobbyGUI::JoinByAddress(const std::string& address, const st
 		return error;
 	}
 	std::vector<std::string> arguments;
-	if (std::string problem = GetJoinArguments(info, address, otherArguments, arguments); !problem.empty()) {
+	if (std::string problem = GetJoinArguments(info, joinArguments, tokenKey, otherArguments, arguments); !problem.empty()) {
 		return problem;
 	}
 	return LockstepSession::RelaunchWithArguments(arguments);
@@ -188,18 +224,27 @@ void LockstepLobbyGUI::DrawHostTab() {
 	ImGui::SliderInt("Players", &s_PlayerCount, 2, 4);
 	ImGui::InputInt("Port", &s_Port, 0);
 	s_Port = std::clamp(s_Port, 1024, 65535);
-	ImGui::TextColored(c_HintColor, "Everyone plays co-op on the first team. The others need UDP port %d of this machine to be reachable.", s_Port);
+	if (s_RendezvousServer[0] != 0) {
+		ImGui::TextColored(c_HintColor, "Everyone plays co-op on the first team. The others join by the game code the rendezvous server gives the game, through NATs, or by this machine's address if UDP port %d is reachable.", s_Port);
+	} else {
+		ImGui::TextColored(c_HintColor, "Everyone plays co-op on the first team. The others need UDP port %d of this machine to be reachable, or a rendezvous server to join by game code through NATs.", s_Port);
+	}
 
 	if (ImGui::Button("Host game", ImVec2(160, 0))) {
 		std::vector<std::string> arguments = {"-activity", selectedActivity.Type, selectedActivity.Name, selectedActivity.Scenes[s_SelectedScene], "-lockstep-host", std::to_string(s_Port), "-lockstep-players", std::to_string(s_PlayerCount), "-lockstep-from-menu"};
+		if (s_RendezvousServer[0] != 0) {
+			arguments.push_back("-lockstep-rendezvous");
+			arguments.push_back(s_RendezvousServer);
+			std::ofstream(GetRendezvousServerFilePath(), std::ios::trunc) << s_RendezvousServer;
+		}
 		// Only comes back if restarting failed.
 		s_Message = LockstepSession::RelaunchWithArguments(arguments);
 	}
 }
 
 void LockstepLobbyGUI::DrawJoinTab() {
-	ImGui::InputText("Host address", s_JoinAddress, sizeof(s_JoinAddress));
-	ImGui::TextColored(c_HintColor, "The host's IP address, with :port if it isn't %d.", LockstepSession::c_DefaultPort);
+	ImGui::InputText("Address or code", s_JoinAddress, sizeof(s_JoinAddress));
+	ImGui::TextColored(c_HintColor, "The host's IP address, with :port if it isn't %d, or the game code, with the rendezvous server the host uses.", LockstepSession::c_DefaultPort);
 
 	if (s_AskingHost) {
 		ImGui::Text("Asking the host about its game...");
@@ -212,7 +257,7 @@ void LockstepLobbyGUI::DrawJoinTab() {
 		} else if (result > 0) {
 			s_AskingHost = false;
 			std::vector<std::string> arguments;
-			s_Message = GetJoinArguments(info, s_AskedAddress, {"-lockstep-from-menu"}, arguments);
+			s_Message = GetJoinArguments(info, s_AskedJoinArguments, s_AskedTokenKey, {"-lockstep-from-menu"}, arguments);
 			if (s_Message.empty()) {
 				// Only comes back if restarting failed.
 				s_Message = LockstepSession::RelaunchWithArguments(arguments);
@@ -221,16 +266,13 @@ void LockstepLobbyGUI::DrawJoinTab() {
 		return;
 	}
 	if (ImGui::Button("Join game", ImVec2(160, 0))) {
-		std::string host;
-		unsigned short port;
-		if (!SplitAddress(s_JoinAddress, host, port)) {
-			s_Message = "That isn't an address to join.";
-		} else if (!LockstepSession::StartScenarioQuery(host, port)) {
-			s_Message = "Couldn't start asking the host about its game.";
-		} else {
+		s_Message = StartAskingHost(s_JoinAddress, s_RendezvousServer, s_AskedJoinArguments, s_AskedTokenKey);
+		if (s_Message.empty()) {
 			s_AskingHost = true;
 			s_AskedAddress = s_JoinAddress;
-			s_Message.clear();
+			if (s_RendezvousServer[0] != 0) {
+				std::ofstream(GetRendezvousServerFilePath(), std::ios::trunc) << s_RendezvousServer;
+			}
 		}
 	}
 }
@@ -246,6 +288,16 @@ void LockstepLobbyGUI::UpdateMenuWindow() {
 	ImGui::SetNextWindowSize(ImVec2(520, 0), ImGuiCond_Appearing);
 	if (ImGui::Begin("Lockstep Multiplayer", &s_MenuWindowOpen, ImGuiWindowFlags_NoCollapse)) {
 		ImGui::TextWrapped("Every player's machine runs the whole game, and only the players' input goes over the network. Everyone has to play the same release, on the same OS.");
+		if (!s_RendezvousServerLoaded) {
+			s_RendezvousServerLoaded = true;
+			if (std::ifstream rendezvousFile(GetRendezvousServerFilePath()); rendezvousFile.is_open()) {
+				std::string kept;
+				std::getline(rendezvousFile, kept);
+				std::strncpy(s_RendezvousServer, kept.c_str(), sizeof(s_RendezvousServer) - 1);
+			}
+		}
+		ImGui::InputText("Rendezvous server", s_RendezvousServer, sizeof(s_RendezvousServer));
+		ImGui::TextColored(c_HintColor, "Optional. A server running LockstepRendezvous, which lets players join by game code through NATs, without forwarding ports.");
 		ImGui::Separator();
 		if (ImGui::BeginTabBar("LockstepTabs")) {
 			if (ImGui::BeginTabItem("Host")) {
@@ -290,6 +342,16 @@ void LockstepLobbyGUI::UpdateGameWindow() {
 	if (ImGui::Begin("Lockstep Lobby", nullptr, ImGuiWindowFlags_NoCollapse)) {
 		if (info.IsHost) {
 			ImGui::Text("Hosting a game for %d players.", info.PlayerCount);
+			if (!info.GameCode.empty()) {
+				ImGui::Text("Game code:");
+				ImGui::SameLine();
+				ImGui::SetWindowFontScale(1.6F);
+				ImGui::TextUnformatted(info.GameCode.c_str());
+				ImGui::SetWindowFontScale(1.0F);
+				ImGui::TextColored(c_HintColor, "The others join by this code, with the same rendezvous server.");
+			} else if (!info.RendezvousStatus.empty()) {
+				ImGui::TextColored(c_HintColor, "%s", info.RendezvousStatus.c_str());
+			}
 			if (!info.JoinAddresses.empty()) {
 				ImGui::Text("The others join at:");
 				for (const std::string& address: info.JoinAddresses) {

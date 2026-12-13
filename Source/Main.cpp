@@ -200,6 +200,8 @@ int GetArgumentValueCount(const std::string& argument) {
 	    {"-lockstep-delay", 1},
 	    {"-lockstep-fuzz-input", 1},
 	    {"-lockstep-error", 1},
+	    {"-lockstep-rendezvous", 1},
+	    {"-lockstep-join-code", 1},
 	};
 	auto valueCount = valueCounts.find(argument);
 	return valueCount != valueCounts.end() ? valueCount->second : 0;
@@ -213,6 +215,8 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 	std::string lockstepHostAddress;
 	int lockstepPlayers = 2;
 	int lockstepInputDelay = LockstepSession::c_AutomaticInputDelay;
+	std::string lockstepRendezvousServer;
+	std::string lockstepGameCode;
 	std::optional<uint32_t> lockstepFuzzInputSeed;
 
 	// Skip the first argument because it's always the executable path/name
@@ -252,15 +256,21 @@ void HandleEarlyMainArgs(int argCount, char** argValue) {
 			lockstepFuzzInputSeed = static_cast<uint32_t>(std::atoll(argValue[++i]));
 		} else if (currentArg == "-lockstep-from-menu") {
 			LockstepSession::SetLaunchedFromMenu();
+		} else if (!lastArg && currentArg == "-lockstep-rendezvous") {
+			lockstepRendezvousServer = argValue[++i];
+		} else if (!lastArg && currentArg == "-lockstep-join-code") {
+			lockstepGameCode = argValue[++i];
 		}
 	}
 
-	if ((lockstepHostPort || !lockstepHostAddress.empty()) && (!replayToRecord.empty() || !replayToPlay.empty())) {
+	if ((lockstepHostPort || !lockstepHostAddress.empty() || !lockstepGameCode.empty()) && (!replayToRecord.empty() || !replayToPlay.empty())) {
 		RTEError::ShowMessageBox("Can't record or play back a replay in a lockstep game, yet!");
 		std::exit(EXIT_FAILURE);
 	}
 	if (lockstepHostPort) {
-		LockstepSession::StartHosting(*lockstepHostPort, lockstepPlayers, lockstepInputDelay, InputReplay::GetScenarioArguments(argCount, argValue));
+		LockstepSession::StartHosting(*lockstepHostPort, lockstepPlayers, lockstepInputDelay, InputReplay::GetScenarioArguments(argCount, argValue), lockstepRendezvousServer);
+	} else if (!lockstepGameCode.empty()) {
+		LockstepSession::StartJoiningByCode(lockstepGameCode, lockstepRendezvousServer, lockstepPlayers, InputReplay::GetScenarioArguments(argCount, argValue));
 	} else if (!lockstepHostAddress.empty()) {
 		// The address can come with a port, as in "192.168.1.5:27450".
 		unsigned short port = LockstepSession::c_DefaultPort;
@@ -366,14 +376,20 @@ void HandleLockstepMenuArgs(int argCount, char** argValue) {
 	for (int i = 0; i + 1 < argCount; i += 1 + GetArgumentValueCount(argValue[i])) {
 		std::string currentArg = argValue[i];
 		if (currentArg == "-lockstep-join-auto") {
+			// The rendezvous server goes along with the arguments for joining by game code, if that's how the host is found.
 			std::vector<std::string> otherArguments;
+			std::string rendezvousServer;
 			for (int j = 0; j < argCount; ++j) {
 				if (j == i || j == i + 1) {
 					continue;
 				}
+				if (j + 1 < argCount && std::string(argValue[j]) == "-lockstep-rendezvous") {
+					rendezvousServer = argValue[++j];
+					continue;
+				}
 				otherArguments.emplace_back(argValue[j]);
 			}
-			std::string error = "Couldn't join the lockstep game at " + std::string(argValue[i + 1]) + ": " + LockstepLobbyGUI::JoinByAddress(argValue[i + 1], otherArguments);
+			std::string error = "Couldn't join the lockstep game at " + std::string(argValue[i + 1]) + ": " + LockstepLobbyGUI::JoinByAddress(argValue[i + 1], rendezvousServer, otherArguments);
 			if (System::IsInHeadlessMode()) {
 				std::cerr << error << std::endl;
 			} else {

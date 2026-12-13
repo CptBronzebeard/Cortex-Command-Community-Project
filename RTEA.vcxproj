@@ -829,6 +829,7 @@
     <ClInclude Include="Source\System\DeterminismChecker.h" />
     <ClInclude Include="Source\System\InputReplay.h" />
     <ClInclude Include="Source\System\LockstepSession.h" />
+    <ClInclude Include="Source\System\LockstepRendezvousProtocol.h" />
     <ClInclude Include="Source\System\SimDeterminism.h" />
     <ClInclude Include="Source\System\PlayerInputFrame.h" />
     <ClInclude Include="Source\System\System.h" />

@@ -33,6 +33,8 @@
 // RakNet comes last, since it includes Windows.h, whose macros clash with names in our headers.
 #include "RakPeerInterface.h"
 #include "MessageIdentifiers.h"
+#include "NatPunchthroughClient.h"
+#include "LockstepRendezvousProtocol.h"
 #undef GetClassName
 
 using namespace RTE;
@@ -65,6 +67,8 @@ uint64_t LockstepSession::s_RejoinToken = 0;
 std::string LockstepSession::s_HostAddress;
 unsigned short LockstepSession::s_Port = 0;
 bool LockstepSession::s_LaunchedFromMenu = false;
+std::string LockstepSession::s_GameCode;
+std::string LockstepSession::s_RendezvousStatus;
 int64_t LockstepSession::s_WaitingSince = -1;
 
 namespace {
@@ -235,7 +239,186 @@ namespace {
 			SendNow(message.GetData(), to, broadcast);
 		}
 	}
+	/// Splits a rendezvous server's address into its host and port.
+	bool SplitRendezvousAddress(const std::string& address, std::string& host, unsigned short& port) {
+		host = address;
+		port = LockstepRendezvous::c_DefaultPort;
+		if (size_t colon = host.rfind(':'); colon != std::string::npos) {
+			int parsedPort = std::atoi(host.c_str() + colon + 1);
+			if (parsedPort <= 0 || parsedPort > 65535) {
+				return false;
+			}
+			port = static_cast<unsigned short>(parsedPort);
+			host.resize(colon);
+		}
+		return !host.empty();
+	}
+
+	/// Gets a RakNet peer connected to a host by its game code, through a rendezvous server: it connects to the server, looks the code up,
+	/// has the server get both machines' NATs to let each other's packets through, and then connects to the host directly. After that, the connection to the host is like any other.
+	class RendezvousConnector {
+	public:
+		enum class State {
+			Idle,
+			ConnectingToServer,
+			LookingUp,
+			Punching,
+			ConnectingToHost,
+			Connected,
+			Failed
+		};
+
+		/// Starts getting connected. The peer has to be started up, with room for two connections.
+		/// @return Whether it could be started.
+		bool Start(RakNet::RakPeerInterface* peer, const std::string& rendezvousServer, const std::string& gameCode) {
+			Stop();
+			std::string serverHost;
+			unsigned short serverPort;
+			if (!SplitRendezvousAddress(rendezvousServer, serverHost, serverPort) || !LockstepRendezvous::IsGameCode(gameCode)) {
+				return false;
+			}
+			m_Peer = peer;
+			m_ServerAddress = RakNet::UNASSIGNED_SYSTEM_ADDRESS;
+			m_HostGUID = RakNet::UNASSIGNED_RAKNET_GUID;
+			m_Error.clear();
+			m_GameCode = LockstepRendezvous::NormalizeGameCode(gameCode);
+			m_Peer->AttachPlugin(&m_NatPunchthroughClient);
+			if (m_Peer->Connect(serverHost.c_str(), serverPort, nullptr, 0) != RakNet::CONNECTION_ATTEMPT_STARTED) {
+				Stop();
+				return false;
+			}
+			m_State = State::ConnectingToServer;
+			return true;
+		}
+
+		/// Detaches from the peer, which has to be done before it's destroyed.
+		void Stop() {
+			if (m_Peer) {
+				m_Peer->DetachPlugin(&m_NatPunchthroughClient);
+				m_Peer = nullptr;
+			}
+			m_State = State::Idle;
+		}
+
+		/// Handles a packet if it's about getting connected.
+		/// @return Whether the packet was about getting connected, and has been handled. The host accepting the connection isn't, so the session handles that as usual.
+		bool HandlePacket(const RakNet::Packet* packet) {
+			if (!m_Peer || m_State == State::Idle || m_State == State::Failed) {
+				return false;
+			}
+			bool fromServer = m_ServerAddress != RakNet::UNASSIGNED_SYSTEM_ADDRESS && packet->systemAddress == m_ServerAddress;
+			switch (packet->data[0]) {
+				case ID_CONNECTION_REQUEST_ACCEPTED:
+					if (m_State == State::ConnectingToServer) {
+						m_ServerAddress = packet->systemAddress;
+						std::string lookup(1, static_cast<char>(LockstepRendezvous::RendezvousLookup));
+						lookup.append(reinterpret_cast<const char*>(&LockstepRendezvous::c_ProtocolVersion), sizeof(LockstepRendezvous::c_ProtocolVersion));
+						lookup += m_GameCode;
+						m_Peer->Send(lookup.data(), static_cast<int>(lookup.size()), HIGH_PRIORITY, RELIABLE_ORDERED, 0, m_ServerAddress, false);
+						m_State = State::LookingUp;
+						return true;
+					}
+					if (m_State == State::ConnectingToHost && packet->guid == m_HostGUID) {
+						// Through to the host. The rendezvous server isn't needed anymore.
+						m_State = State::Connected;
+						m_Peer->CloseConnection(m_ServerAddress, true);
+						return false;
+					}
+					return fromServer;
+				case ID_CONNECTION_ATTEMPT_FAILED:
+				case ID_NO_FREE_INCOMING_CONNECTIONS:
+					if (m_State == State::ConnectingToServer) {
+						Fail("Couldn't reach the rendezvous server.");
+						return true;
+					}
+					if (m_State == State::ConnectingToHost) {
+						Fail("Got through the host's NAT, but couldn't connect to it.");
+						return true;
+					}
+					return false;
+				case ID_DISCONNECTION_NOTIFICATION:
+				case ID_CONNECTION_LOST:
+					if (fromServer) {
+						if (m_State != State::Connected) {
+							Fail("Lost the connection to the rendezvous server.");
+						}
+						return true;
+					}
+					return false;
+				case LockstepRendezvous::RendezvousFound:
+					if (fromServer && m_State == State::LookingUp && packet->length == 1 + sizeof(uint64_t)) {
+						std::memcpy(&m_HostGUID.g, packet->data + 1, sizeof(uint64_t));
+						if (!m_NatPunchthroughClient.OpenNAT(m_HostGUID, m_ServerAddress)) {
+							Fail("Couldn't start getting through the host's NAT.");
+						} else {
+							m_State = State::Punching;
+						}
+					}
+					return true;
+				case LockstepRendezvous::RendezvousNotFound:
+					if (fromServer) {
+						Fail("The rendezvous server has no game with the code " + m_GameCode + ".");
+					}
+					return true;
+				case LockstepRendezvous::RendezvousRefused:
+					if (fromServer) {
+						Fail("The rendezvous server turned this machine away. It may run a different version, or the code was tried too many times.");
+					}
+					return true;
+				case ID_NAT_PUNCHTHROUGH_SUCCEEDED:
+					// Only the machine that asked to get through connects.
+					if (m_State == State::Punching && packet->length >= 2 && packet->data[1] == 1 && packet->guid == m_HostGUID) {
+						if (m_Peer->Connect(packet->systemAddress.ToString(false), packet->systemAddress.GetPort(), nullptr, 0) != RakNet::CONNECTION_ATTEMPT_STARTED) {
+							Fail("Got through the host's NAT, but couldn't connect to it.");
+						} else {
+							m_State = State::ConnectingToHost;
+						}
+					}
+					return true;
+				case ID_NAT_TARGET_NOT_CONNECTED:
+				case ID_NAT_TARGET_UNRESPONSIVE:
+				case ID_NAT_CONNECTION_TO_TARGET_LOST:
+				case ID_NAT_ALREADY_IN_PROGRESS:
+				case ID_NAT_PUNCHTHROUGH_FAILED:
+					if (m_State == State::Punching) {
+						Fail("Couldn't get through to the host. One of the networks may have a NAT that can't be got through (a symmetric NAT), in which case the host has to forward its port instead.");
+					}
+					return true;
+				default:
+					// Anything else the rendezvous server sends is no business of the game, as the game's messages only come from the host.
+					return fromServer;
+			}
+		}
+
+		State GetState() const { return m_State; }
+		const std::string& GetError() const { return m_Error; }
+
+	private:
+		RakNet::RakPeerInterface* m_Peer = nullptr;
+		RakNet::NatPunchthroughClient m_NatPunchthroughClient;
+		RakNet::SystemAddress m_ServerAddress = RakNet::UNASSIGNED_SYSTEM_ADDRESS;
+		RakNet::RakNetGUID m_HostGUID;
+		std::string m_GameCode;
+		State m_State = State::Idle;
+		std::string m_Error;
+
+		void Fail(const std::string& error) {
+			m_Error = error;
+			m_State = State::Failed;
+		}
+	};
+
+	RendezvousConnector s_JoinConnector; //!< Gets a joining machine through to the host by game code.
+	RendezvousConnector s_QueryConnector; //!< Gets the menu's question about a game through to its host by game code.
+	RakNet::NatPunchthroughClient s_HostNatPunchthroughClient; //!< Lets the host's NAT be got through, when it's registered with a rendezvous server.
+	RakNet::SystemAddress s_RendezvousServerAddress = RakNet::UNASSIGNED_SYSTEM_ADDRESS; //!< The host's rendezvous server, once connected to it.
+	bool s_RegisteringWithRendezvous = false; //!< Whether the host is connecting to, or is connected to, a rendezvous server.
 } // namespace
+
+void LockstepSession::SetRendezvousStatus(const std::string& status) {
+	s_RendezvousStatus = status;
+	std::cerr << "Lockstep: " << status << std::endl;
+}
 
 std::string LockstepSession::GetBuildID() {
 	std::string os;
@@ -297,7 +480,7 @@ void LockstepSession::SetRelaunchCommand(int argCount, char** argValue) {
 	s_RelaunchCommand.assign(argValue, argValue + argCount);
 }
 
-void LockstepSession::StartHosting(unsigned short port, int playerCount, int inputDelay, const std::string& scenario) {
+void LockstepSession::StartHosting(unsigned short port, int playerCount, int inputDelay, const std::string& scenario, const std::string& rendezvousServer) {
 	s_PlayerCount = std::clamp(playerCount, 1, static_cast<int>(Players::MaxPlayerCount));
 	s_InputDelay = inputDelay == c_AutomaticInputDelay ? c_AutomaticInputDelay : std::max(1, inputDelay);
 	s_Scenario = scenario;
@@ -310,7 +493,8 @@ void LockstepSession::StartHosting(unsigned short port, int playerCount, int inp
 	s_Peer = RakNet::RakPeerInterface::GetInstance();
 	RakNet::SocketDescriptor socketDescriptor(port, nullptr);
 	socketDescriptor.socketFamily = AF_INET;
-	if (s_Peer->Startup(Players::MaxPlayerCount, &socketDescriptor, 1) != RakNet::RAKNET_STARTED) {
+	// Room for every other player, one more for a machine rejoining before its old connection has timed out, and the rendezvous server.
+	if (s_Peer->Startup(Players::MaxPlayerCount + 2, &socketDescriptor, 1) != RakNet::RAKNET_STARTED) {
 		// This happens before there are any managers around to report through.
 		RTEError::ShowMessageBox("Failed to start hosting a lockstep game on port " + std::to_string(port) + "!");
 		std::exit(EXIT_FAILURE);
@@ -319,6 +503,19 @@ void LockstepSession::StartHosting(unsigned short port, int playerCount, int inp
 	s_Peer->SetMaximumIncomingConnections(static_cast<unsigned short>(s_PlayerCount));
 	s_Role = Role::Host;
 	s_Port = port;
+
+	// With a rendezvous server, the others can join by a game code, getting through both machines' NATs, without this machine's port having to be forwarded.
+	if (!rendezvousServer.empty()) {
+		std::string serverHost;
+		unsigned short serverPort;
+		s_Peer->AttachPlugin(&s_HostNatPunchthroughClient);
+		if (SplitRendezvousAddress(rendezvousServer, serverHost, serverPort) && s_Peer->Connect(serverHost.c_str(), serverPort, nullptr, 0) == RakNet::CONNECTION_ATTEMPT_STARTED) {
+			s_RegisteringWithRendezvous = true;
+			SetRendezvousStatus("Connecting to the rendezvous server " + rendezvousServer + "...");
+		} else {
+			SetRendezvousStatus("Couldn't connect to the rendezvous server " + rendezvousServer + ".");
+		}
+	}
 	std::cerr << "Lockstep: hosting on port " << port << " for " << s_PlayerCount << " players." << std::endl;
 }
 
@@ -342,6 +539,28 @@ void LockstepSession::StartJoining(const std::string& hostAddress, unsigned shor
 		s_RejoinToken = ReadKeptRejoinToken(s_HostAddress, scenario);
 	}
 	std::cerr << "Lockstep: joining " << hostAddress << ":" << port << "." << std::endl;
+}
+
+void LockstepSession::StartJoiningByCode(const std::string& gameCode, const std::string& rendezvousServer, int playerCount, const std::string& scenario) {
+	s_PlayerCount = std::clamp(playerCount, 1, static_cast<int>(Players::MaxPlayerCount));
+	s_Scenario = scenario;
+
+	s_Peer = RakNet::RakPeerInterface::GetInstance();
+	RakNet::SocketDescriptor socketDescriptor;
+	socketDescriptor.socketFamily = AF_INET;
+	if (s_Peer->Startup(2, &socketDescriptor, 1) != RakNet::RAKNET_STARTED || !s_JoinConnector.Start(s_Peer, rendezvousServer, gameCode)) {
+		RTEError::ShowMessageBox("Failed to start joining the lockstep game " + gameCode + " through the rendezvous server " + rendezvousServer + "!");
+		std::exit(EXIT_FAILURE);
+	}
+	s_Role = Role::Client;
+	// The rejoin token is kept by the game code and server, as the host's address isn't known.
+	s_HostAddress = "code " + LockstepRendezvous::NormalizeGameCode(gameCode) + " at " + rendezvousServer;
+	if (const char* rejoinToken = std::getenv("CCCP_LOCKSTEP_REJOIN_TOKEN")) {
+		s_RejoinToken = std::strtoull(rejoinToken, nullptr, 10);
+	} else {
+		s_RejoinToken = ReadKeptRejoinToken(s_HostAddress, scenario);
+	}
+	std::cerr << "Lockstep: joining game " << LockstepRendezvous::NormalizeGameCode(gameCode) << " through the rendezvous server " << rendezvousServer << "." << std::endl;
 }
 
 void LockstepSession::SetFuzzInputSeed(uint32_t seed) {
@@ -392,6 +611,59 @@ void LockstepSession::Update() {
 	SendDelayedMessages(false);
 
 	for (RakNet::Packet* packet = s_Peer->Receive(); packet && !s_Failed; s_Peer->DeallocatePacket(packet), packet = s_Peer->Receive()) {
+		// Getting through to the host by game code comes first.
+		if (s_Role == Role::Client && s_JoinConnector.HandlePacket(packet)) {
+			if (s_JoinConnector.GetState() == RendezvousConnector::State::Failed) {
+				Fail(s_JoinConnector.GetError());
+			}
+			continue;
+		}
+		// The host's connection to the rendezvous server is about registering the game, and getting through NATs, which the plugin handles.
+		if (s_Role == Role::Host && s_RegisteringWithRendezvous) {
+			bool fromServer = packet->systemAddress == s_RendezvousServerAddress;
+			bool handled = true;
+			switch (packet->data[0]) {
+				case ID_CONNECTION_REQUEST_ACCEPTED: {
+					// The only connection the host makes itself is to the rendezvous server.
+					s_RendezvousServerAddress = packet->systemAddress;
+					std::string message(1, static_cast<char>(LockstepRendezvous::RendezvousRegister));
+					message.append(reinterpret_cast<const char*>(&LockstepRendezvous::c_ProtocolVersion), sizeof(LockstepRendezvous::c_ProtocolVersion));
+					s_Peer->Send(message.data(), static_cast<int>(message.size()), HIGH_PRIORITY, RELIABLE_ORDERED, 0, s_RendezvousServerAddress, false);
+					SetRendezvousStatus("Registering with the rendezvous server...");
+					break;
+				}
+				case ID_CONNECTION_ATTEMPT_FAILED:
+					s_RegisteringWithRendezvous = false;
+					SetRendezvousStatus("Couldn't reach the rendezvous server, so the others can only join by address.");
+					break;
+				case LockstepRendezvous::RendezvousRegistered:
+					if (fromServer && packet->length == 1 + LockstepRendezvous::c_GameCodeLength) {
+						s_GameCode.assign(reinterpret_cast<const char*>(packet->data + 1), LockstepRendezvous::c_GameCodeLength);
+						s_RendezvousStatus.clear();
+						g_ConsoleMan.PrintString("SYSTEM: The others can join by the game code " + s_GameCode + ".");
+						std::cerr << "Lockstep: game code " << s_GameCode << "." << std::endl;
+					}
+					break;
+				case LockstepRendezvous::RendezvousRefused:
+					SetRendezvousStatus("The rendezvous server turned this game away. It may run a different version.");
+					break;
+				case ID_DISCONNECTION_NOTIFICATION:
+				case ID_CONNECTION_LOST:
+					handled = fromServer;
+					if (fromServer) {
+						s_RegisteringWithRendezvous = false;
+						s_GameCode.clear();
+						SetRendezvousStatus("Lost the connection to the rendezvous server, so the others can only join by address.");
+					}
+					break;
+				default:
+					handled = fromServer || packet->data[0] == ID_NAT_PUNCHTHROUGH_SUCCEEDED || packet->data[0] == ID_NAT_PUNCHTHROUGH_FAILED;
+					break;
+			}
+			if (handled) {
+				continue;
+			}
+		}
 		switch (packet->data[0]) {
 			case ID_CONNECTION_REQUEST_ACCEPTED:
 				if (s_Role == Role::Client) {
@@ -409,7 +681,9 @@ void LockstepSession::Update() {
 			case ID_CONNECTION_LOST:
 				if (s_Role == Role::Client) {
 					// What the host sent before leaving can still be played out, so that's only a problem once input is needed that it didn't send.
-					s_HostLeft = true;
+					if (packet->guid == s_HostGUID) {
+						s_HostLeft = true;
+					}
 				} else {
 					for (int player = Players::PlayerOne; player < s_PlayerCount; ++player) {
 						if (player != s_LocalPlayer && s_PlayerStates[player] != PlayerState::NotJoined && s_PlayerGUIDs[player] == packet->guid) {
@@ -948,6 +1222,8 @@ void LockstepSession::Relaunch() {
 	// Leave right away so the host knows, bring the rejoin token along, and don't desync on purpose again when testing.
 	SendDelayedMessages(true);
 	s_Peer->Shutdown(300);
+	s_JoinConnector.Stop();
+	s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);
 	RakNet::RakPeerInterface::DestroyInstance(s_Peer);
 	s_Peer = nullptr;
 	std::string rejoinToken = std::to_string(s_RejoinToken);
@@ -1019,6 +1295,8 @@ std::string LockstepSession::RelaunchWithArguments(const std::vector<std::string
 	if (s_Peer) {
 		SendDelayedMessages(true);
 		s_Peer->Shutdown(300);
+		s_JoinConnector.Stop();
+		s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);
 		RakNet::RakPeerInterface::DestroyInstance(s_Peer);
 		s_Peer = nullptr;
 		s_Role = Role::None;
@@ -1031,6 +1309,8 @@ std::string LockstepSession::RelaunchWithArguments(const std::vector<std::string
 LockstepSession::LobbyInfo LockstepSession::GetLobbyInfo() {
 	LobbyInfo info;
 	info.IsHost = s_Role == Role::Host;
+	info.GameCode = s_GameCode;
+	info.RendezvousStatus = s_RendezvousStatus;
 	info.Started = s_Started;
 	info.PlayerCount = s_PlayerCount;
 	info.LocalPlayer = s_LocalPlayer;
@@ -1061,6 +1341,7 @@ namespace {
 	int64_t s_QueryGiveUpAt = 0; //!< When to give up on the host answering, in real time milliseconds.
 
 	void StopScenarioQuery() {
+		s_QueryConnector.Stop();
 		if (s_QueryPeer) {
 			s_QueryPeer->Shutdown(100);
 			RakNet::RakPeerInterface::DestroyInstance(s_QueryPeer);
@@ -1082,12 +1363,35 @@ bool LockstepSession::StartScenarioQuery(const std::string& hostAddress, unsigne
 	return true;
 }
 
+bool LockstepSession::StartScenarioQueryByCode(const std::string& gameCode, const std::string& rendezvousServer) {
+	StopScenarioQuery();
+	s_QueryPeer = RakNet::RakPeerInterface::GetInstance();
+	RakNet::SocketDescriptor socketDescriptor;
+	socketDescriptor.socketFamily = AF_INET;
+	if (s_QueryPeer->Startup(2, &socketDescriptor, 1) != RakNet::RAKNET_STARTED || !s_QueryConnector.Start(s_QueryPeer, rendezvousServer, gameCode)) {
+		StopScenarioQuery();
+		return false;
+	}
+	// Getting through NATs takes a while longer.
+	s_QueryGiveUpAt = GetRealTimeMS() + 20000;
+	return true;
+}
+
 int LockstepSession::PollScenarioQuery(ScenarioInfo& info, std::string& error) {
 	if (!s_QueryPeer) {
 		error = "Not asking a host about its game.";
 		return -1;
 	}
 	for (RakNet::Packet* packet = s_QueryPeer->Receive(); packet; s_QueryPeer->DeallocatePacket(packet), packet = s_QueryPeer->Receive()) {
+		if (s_QueryConnector.HandlePacket(packet)) {
+			if (s_QueryConnector.GetState() == RendezvousConnector::State::Failed) {
+				error = s_QueryConnector.GetError();
+				s_QueryPeer->DeallocatePacket(packet);
+				StopScenarioQuery();
+				return -1;
+			}
+			continue;
+		}
 		switch (packet->data[0]) {
 			case ID_CONNECTION_REQUEST_ACCEPTED: {
 				std::string query = MessageWriter(LockstepQuery).GetData();
@@ -1220,6 +1524,8 @@ void LockstepSession::Stop() {
 	}
 	SendDelayedMessages(true);
 	s_Peer->Shutdown(s_Role == Role::Host ? 1000 : 300);
+	s_JoinConnector.Stop();
+	s_Peer->DetachPlugin(&s_HostNatPunchthroughClient);
 	RakNet::RakPeerInterface::DestroyInstance(s_Peer);
 	s_Peer = nullptr;
 	s_Role = Role::None;

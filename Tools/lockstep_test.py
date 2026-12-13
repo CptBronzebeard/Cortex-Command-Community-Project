@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -28,20 +29,58 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from determinism_test import DEFAULT_ACTIVITIES, write_test_settings  # noqa: E402
 
 
-def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False, pause_player=None, pause_at=None, join_by_address=False):
-    """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path."""
+class StderrReader:
+    """Reads a process's stderr as it runs, so what it says can be waited for while it's still going."""
+
+    def __init__(self, process):
+        self.lines = []
+        self.changed = threading.Condition()
+        self.thread = threading.Thread(target=self._read, args=(process,), daemon=True)
+        self.thread.start()
+
+    def _read(self, process):
+        for line in process.stderr:
+            with self.changed:
+                self.lines.append(line.rstrip("\n"))
+                self.changed.notify_all()
+
+    def wait_for(self, prefix, timeout):
+        """Waits for a line starting with the prefix, and returns it, or None if there's none in time."""
+        deadline = time.monotonic() + timeout
+        with self.changed:
+            while True:
+                for line in self.lines:
+                    if line.startswith(prefix):
+                        return line
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not self.thread.is_alive():
+                    return None
+                self.changed.wait(remaining)
+
+    def text(self):
+        self.thread.join()
+        return "\n".join(self.lines)
+
+
+def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=None, real_time=False, pause_player=None, pause_at=None, join_by_address=False, rendezvous_server=None):
+    """Runs a lockstep game with a process per player. Returns each player's exit code, stderr and trace path.
+    With a rendezvous server, the host registers the game with it, and the others join by the game code it gets."""
     activity_type, activity, scene = scenario
     common_args = ["-headless", "-activity", activity_type, activity, scene, "-sim-updates", str(options.updates), "-lockstep-players", str(options.players)]
     processes = []
+    game_code = None
     for player in range(options.players):
         settings = work_dir / f"player{player + 1}.Settings.ini"
         write_test_settings(settings)
         trace = work_dir / f"player{player + 1}.trace"
         role_args = ["-lockstep-host", str(port)] if player == 0 else ["-lockstep-join", f"127.0.0.1:{port}"]
+        if rendezvous_server and player == 0:
+            role_args += ["-lockstep-rendezvous", rendezvous_server]
         args = [options.exe, *common_args, *role_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
-        if join_by_address and player != 0:
-            # Only the host's address, and the game asks the host what to start with.
-            args = [options.exe, "-headless", "-sim-updates", str(options.updates), "-lockstep-join-auto", f"127.0.0.1:{port}", "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
+        if (join_by_address or rendezvous_server) and player != 0:
+            # Only the host's address or game code, and the game asks the host what to start with.
+            target_args = ["-lockstep-join-auto", game_code, "-lockstep-rendezvous", rendezvous_server] if rendezvous_server else ["-lockstep-join-auto", f"127.0.0.1:{port}"]
+            args = [options.exe, "-headless", "-sim-updates", str(options.updates), *target_args, "-lockstep-fuzz-input", str(player + 1), "-determinism-record", str(trace)]
         environment = {**os.environ, "CCCP_SETTINGSPATH": str(settings)}
         if real_time:
             environment["CCCP_HEADLESS_REAL_TIME"] = "1"
@@ -50,20 +89,30 @@ def run_game(options, scenario, work_dir, port, desync_player=None, desync_at=No
             environment["CCCP_LOCKSTEP_DESYNC_AT"] = str(desync_at)
         if player == pause_player:
             environment["CCCP_LOCKSTEP_PAUSE_AT"] = pause_at
-        processes.append((subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True), trace))
+        process = subprocess.Popen(args, env=environment, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+        reader = StderrReader(process)
+        processes.append((process, reader, trace))
+        if rendezvous_server and player == 0:
+            code_line = reader.wait_for("Lockstep: game code ", 30)
+            if not code_line:
+                process.kill()
+                return [(1, reader.text() + "\nThe host didn't get a game code from the rendezvous server.", trace)]
+            game_code = code_line.removeprefix("Lockstep: game code ").rstrip(".")
         # Give the host a moment to start listening before anyone tries to join, and each machine a moment to join before the next, as the host numbers players in the order they join, and the tests count on machine N being player N.
         time.sleep(1 if player == 0 else 0.5)
 
     results = []
-    for process, trace in processes:
+    deadline = time.monotonic() + options.timeout
+    for process, reader, trace in processes:
         try:
-            _, stderr = process.communicate(timeout=options.timeout)
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+            note = ""
         except subprocess.TimeoutExpired:
             process.kill()
-            _, stderr = process.communicate()
-            stderr += f"\nIt was still going after {options.timeout} seconds."
-        lines = [line for line in stderr.splitlines() if not line.startswith("GLAD")]
-        results.append((process.returncode, "\n".join(lines), trace))
+            process.wait()
+            note = f"\nIt was still going after {options.timeout} seconds."
+        lines = [line for line in reader.text().splitlines() if not line.startswith("GLAD")]
+        results.append((process.returncode, "\n".join(lines) + note, trace))
     return results
 
 
@@ -100,6 +149,37 @@ def test_join_by_address(options, scenario, work_dir, port):
             print(f"{name}: FAILED, player {player}'s game played out differently from the host's.", flush=True)
             return False
     print(f"{name}: passed, they started the same game from just the address.", flush=True)
+    return True
+
+
+def test_join_by_code(options, scenario, work_dir, port):
+    """Hosts with a rendezvous server and joins with only the game code it gives, as the menu does, getting through NATs with the server's help."""
+    name = f"{scenario[1]} on {scenario[2]}, {options.players} players joining by game code"
+    rendezvous_exe = Path(options.exe).with_name("LockstepRendezvous" + Path(options.exe).suffix)
+    if not rendezvous_exe.exists():
+        print(f"{name}: skipped, there's no rendezvous server at {rendezvous_exe}.", flush=True)
+        return True
+    print(f"{name}: playing...", flush=True)
+    rendezvous_port = port + 100
+    server = subprocess.Popen([str(rendezvous_exe), str(rendezvous_port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        if not server.stdout.readline().startswith("Cortex Command lockstep rendezvous server"):
+            print(f"{name}: FAILED, the rendezvous server didn't start.", flush=True)
+            return False
+        results = run_game(options, scenario, work_dir, port, rendezvous_server=f"127.0.0.1:{rendezvous_port}")
+    finally:
+        server.terminate()
+        server.wait()
+    for player, (returncode, stderr, _) in enumerate(results):
+        if returncode != 0:
+            print(f"{name}: FAILED, player {player + 1}'s game exited with code {returncode}.\n{stderr}", flush=True)
+            return False
+    host_trace = results[0][2].read_bytes()
+    for player, (_, _, trace) in enumerate(results[1:], start=2):
+        if trace.read_bytes() != host_trace:
+            print(f"{name}: FAILED, player {player}'s game played out differently from the host's.", flush=True)
+            return False
+    print(f"{name}: passed, they got through to the host and started the same game from just the game code.", flush=True)
     return True
 
 
@@ -232,7 +312,7 @@ def main():
         work_dir = options.work_dir or Path(temp_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         for scenario in scenarios:
-            for test in (test_matching, test_join_by_address, test_desync_recovered, test_pause_recovered, test_crash_rejoin):
+            for test in (test_matching, test_join_by_address, test_join_by_code, test_desync_recovered, test_pause_recovered, test_crash_rejoin):
                 total += 1
                 passed += test(options, scenario, work_dir, options.port)
 

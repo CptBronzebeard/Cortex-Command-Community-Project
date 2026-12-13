@@ -38,7 +38,8 @@ namespace RTE {
 		/// @param playerCount How many players the game is for, including the host.
 		/// @param inputDelay How many sim updates ahead of time input is sent, or c_AutomaticInputDelay to pick it from the ping of the players who join.
 		/// @param scenario A description of what the game is started with, which the joining machines have to match. See InputReplay::GetScenarioArguments().
-		static void StartHosting(unsigned short port, int playerCount, int inputDelay, const std::string& scenario);
+		/// @param rendezvousServer The address of a rendezvous server to register the game with, so others can join by its game code, through NATs, or an empty string for none.
+		static void StartHosting(unsigned short port, int playerCount, int inputDelay, const std::string& scenario, const std::string& rendezvousServer);
 
 		/// Starts joining a hosted game, or rejoining one that's already going.
 		/// @param hostAddress The address of the host.
@@ -46,6 +47,13 @@ namespace RTE {
 		/// @param playerCount How many players the game is for, which has to match the host's.
 		/// @param scenario A description of what this machine's game is started with, which has to match the host's.
 		static void StartJoining(const std::string& hostAddress, unsigned short port, int playerCount, const std::string& scenario);
+
+		/// Starts joining a hosted game by its game code, through a rendezvous server that gets both machines' NATs to let each other through.
+		/// @param gameCode The game code the host got from the rendezvous server.
+		/// @param rendezvousServer The address of the rendezvous server, with its port if it's not the default one.
+		/// @param playerCount How many players the game is for, which has to match the host's.
+		/// @param scenario A description of what this machine's game is started with, which has to match the host's.
+		static void StartJoiningByCode(const std::string& gameCode, const std::string& rendezvousServer, int playerCount, const std::string& scenario);
 
 		/// Makes this machine play random input instead of reading its input devices. This is for testing, without anyone having to play.
 		/// @param seed The seed of the random input.
@@ -115,6 +123,8 @@ namespace RTE {
 			int LocalPlayer = Players::NoPlayer; //!< Which player this machine plays as, if it knows yet.
 			std::vector<std::string> PlayerStatuses; //!< For the host, how each player is doing, like "joined" or "waiting".
 			std::vector<std::string> JoinAddresses; //!< For the host, the addresses others can join at.
+			std::string GameCode; //!< For the host, the game code others can join by through the rendezvous server, once it has one.
+			std::string RendezvousStatus; //!< For the host, how registering with the rendezvous server is going, if there's one.
 		};
 
 		/// Gets what the lobby shows about the game this machine hosts or has joined.
@@ -145,6 +155,12 @@ namespace RTE {
 		/// @param port The port the host listens on.
 		/// @return Whether asking could be started.
 		static bool StartScenarioQuery(const std::string& hostAddress, unsigned short port);
+
+		/// Starts asking a host what its game is started with, finding it by its game code through a rendezvous server. See StartScenarioQuery().
+		/// @param gameCode The game code.
+		/// @param rendezvousServer The address of the rendezvous server, with its port if it's not the default one.
+		/// @return Whether asking could be started.
+		static bool StartScenarioQueryByCode(const std::string& gameCode, const std::string& rendezvousServer);
 
 		/// Gets how asking a host what its game is started with is going. Has to be called every frame while it is.
 		/// @param info Filled in with what the host said, once it said it.
@@ -209,6 +225,12 @@ namespace RTE {
 		static std::string s_HostAddress; //!< For a joining machine, the address and port of the host, which the rejoin token is kept with.
 		static unsigned short s_Port; //!< For the host, the port it listens on.
 		static bool s_LaunchedFromMenu; //!< Whether the game was started from the lockstep multiplayer menu.
+		static std::string s_GameCode; //!< For the host, the game code it got from the rendezvous server.
+		static std::string s_RendezvousStatus; //!< For the host, how registering with the rendezvous server is going.
+
+		/// Sets how registering with the rendezvous server is going, to be shown in the lobby, and says it on standard error too, for hosts without a window.
+		/// @param status How it's going.
+		static void SetRendezvousStatus(const std::string& status);
 
 		/// Reads the token kept for rejoining a game, if there's one for it.
 		/// @param hostAddress The host's address and port.

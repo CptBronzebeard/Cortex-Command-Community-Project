@@ -5,28 +5,40 @@ Every player's machine runs the whole game, and only the players' input goes ove
 ## How to play
 
 1. Everyone downloads **the same release**, unzips it, and runs `Cortex Command.exe`.
-2. The host: main menu → **Multiplayer** → **Host** → pick the activity, scene and number of players → **Host game**. The lobby then shows the addresses the others can join at.
-3. The others: main menu → **Multiplayer** → **Join** → the host's address → **Join game**.
+2. The host: main menu → **Multiplayer** → **Host** → pick the activity, scene and number of players → **Host game**. The lobby then shows the game code and the addresses the others can join by.
+3. The others: main menu → **Multiplayer** → **Join** → the game code or the host's address → **Join game**.
 4. The game starts once everyone has joined.
 
-Everyone has to play the same release on the same OS. The host's UDP port 27450 has to be reachable: on a LAN it is as is; over the internet, forward it on the router, or use a virtual LAN such as Tailscale or ZeroTier.
+Everyone has to play the same release on the same OS, at any resolution.
+
+**Over the internet**, either:
+- set the same **Rendezvous server** in the Multiplayer window, and join by the **game code** the host gets. The server gets the players through their routers' NATs, with no port forwarding. Someone has to run the server, `LockstepRendezvous-linux-x86_64` from this release, on a machine with a public IP address and UDP port 61111 open, such as a small VPS. See [Tools/LockstepRendezvous](https://github.com/CptBronzebeard/Cortex-Command-Community-Project/tree/lockstep-mp/Tools/LockstepRendezvous). It can't get through if both routers are symmetric NATs, as some mobile networks are;
+- or join by the host's address, with the host's UDP port 27450 forwarded on its router, or over a virtual LAN such as Tailscale or ZeroTier.
+
+On a LAN, joining by the host's address just works.
 
 - **Pausing** (Esc) lets the others play on, and the paused game catches up when unpaused. The host pausing pauses everyone.
 - **A game that desyncs** restarts itself and catches up on its own.
 - **A game that crashes** can rejoin: start it again and join the same host.
 
-Command line: `-activity <Type> "<Activity>" "<Scene>" -lockstep-host <port> -lockstep-players <count>` to host, `-lockstep-join-auto <address[:port]>` to join.
+Command line: `-activity <Type> "<Activity>" "<Scene>" -lockstep-host <port> -lockstep-players <count> [-lockstep-rendezvous <server>]` to host, `-lockstep-join-auto <address[:port] or code> [-lockstep-rendezvous <server>]` to join.
 
 ---
 
 ## Как играть
 
 1. Все скачивают **один и тот же релиз**, распаковывают и запускают `Cortex Command.exe`.
-2. Хост: главное меню → **Multiplayer** → **Host** → миссия, карта, число игроков → **Host game**. В лобби будут адреса для подключения.
-3. Остальные: главное меню → **Multiplayer** → **Join** → адрес хоста → **Join game**.
+2. Хост: главное меню → **Multiplayer** → **Host** → миссия, карта, число игроков → **Host game**. В лобби будут код игры и адреса для подключения.
+3. Остальные: главное меню → **Multiplayer** → **Join** → код игры или адрес хоста → **Join game**.
 4. Игра начнётся, когда подключатся все.
 
-У всех должны быть одинаковый релиз и ОС, разрешение может быть любым. У хоста должен быть доступен UDP-порт 27450: в локальной сети он доступен и так, через интернет его нужно пробросить на роутере или воспользоваться виртуальной сетью вроде Tailscale или ZeroTier.
+У всех должны быть одинаковый релиз и ОС, разрешение может быть любым.
+
+**Через интернет** есть два способа:
+- указать у всех один и тот же **Rendezvous server** в окне Multiplayer и подключаться по **коду игры**, который получит хост. Сервер проводит игроков через NAT их роутеров, проброс портов не нужен. Кто-то должен запустить сервер (`LockstepRendezvous-linux-x86_64` из этого релиза) на машине с публичным IP и открытым UDP-портом 61111, например на дешёвом VPS. Подробности в [Tools/LockstepRendezvous](https://github.com/CptBronzebeard/Cortex-Command-Community-Project/tree/lockstep-mp/Tools/LockstepRendezvous). Не сработает, если у обоих симметричный NAT (бывает у мобильных операторов);
+- подключаться по адресу хоста. Для этого у хоста на роутере пробрасывается UDP-порт 27450, либо все сидят в виртуальной сети вроде Tailscale или ZeroTier.
+
+В локальной сети просто подключайтесь по адресу хоста.
 
 - **Пауза** (Esc): остальные играют дальше, после паузы игра догоняет. Пауза у хоста останавливает всех.
 - **Рассинхрон:** игра сама перезапускается и догоняет.

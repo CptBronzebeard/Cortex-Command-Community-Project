@@ -276,6 +276,13 @@ cccpelf = executable(
   win_subsystem:'windows', # Windows mark as GUI app
 )
 
+# The rendezvous server that lets lockstep multiplayer games be joined by game code through NATs. It runs on its own, on a server with a public IP address.
+lockstep_rendezvous = executable(
+  'LockstepRendezvous', 'Tools/LockstepRendezvous/LockstepRendezvous.cpp', include_directories:[include_directories('Source/System')],
+  dependencies:[raknet_dep, dependency('threads')],
+  build_by_default:true, install:false,
+)
+
 
 #### Installing #####
 base_exclude_files = [

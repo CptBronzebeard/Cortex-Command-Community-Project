@@ -97,6 +97,9 @@
     <ClInclude Include="Source\System\LockstepSession.h">
       <Filter>System</Filter>
     </ClInclude>
+    <ClInclude Include="Source\System\LockstepRendezvousProtocol.h">
+      <Filter>System</Filter>
+    </ClInclude>
     <ClInclude Include="Source\System\SimDeterminism.h">
       <Filter>System</Filter>
     </ClInclude>

@@ -31,10 +31,11 @@ namespace RTE {
 		static void UpdateGameWindow();
 
 		/// Joins a game by asking its host what it's started with, and restarting this program the same way. Waits for the host to answer. Only returns if joining fails.
-		/// @param address The host's address, with its port if it's not the default one, as in "192.168.1.5:27450".
+		/// @param target The host's address, with its port if it's not the default one, as in "192.168.1.5:27450", or the game's code from a rendezvous server.
+		/// @param rendezvousServer The rendezvous server to find a game by its code through.
 		/// @param otherArguments The arguments to restart with besides the ones for the game, like for testing.
 		/// @return What went wrong.
-		static std::string JoinByAddress(const std::string& address, const std::vector<std::string>& otherArguments);
+		static std::string JoinByAddress(const std::string& target, const std::string& rendezvousServer, const std::vector<std::string>& otherArguments);
 
 	private:
 		/// An Activity that can be hosted, and the Scenes it can be played on.
@@ -51,7 +52,9 @@ namespace RTE {
 		static int s_SelectedScene; //!< Which of the picked Activity's Scenes is picked.
 		static int s_PlayerCount; //!< How many players to host for.
 		static int s_Port; //!< The port to host on.
-		static char s_JoinAddress[128]; //!< The address of the host to join, as typed in.
+		static char s_JoinAddress[128]; //!< The address of the host to join, or the game code, as typed in.
+		static char s_RendezvousServer[128]; //!< The rendezvous server to register hosted games with and find games by code through, as typed in. Empty for none.
+		static bool s_RendezvousServerLoaded; //!< Whether the rendezvous server last used was loaded from its file.
 		static bool s_AskingHost; //!< Whether the host to join is being asked about its game.
 		static std::string s_AskedAddress; //!< The address of the host being asked about its game.
 
@@ -71,12 +74,28 @@ namespace RTE {
 		/// @return Whether the address could be understood.
 		static bool SplitAddress(const std::string& address, std::string& host, unsigned short& port);
 
+		/// Starts asking a host about its game, by address or game code.
+		/// @param target The host's address or the game code, as typed in.
+		/// @param rendezvousServer The rendezvous server, for a game code.
+		/// @param joinArguments Filled in with the arguments for joining that host.
+		/// @param tokenKey Filled in with what a rejoin token for that host is kept by.
+		/// @return What's wrong, if asking couldn't be started, or an empty string if it could.
+		static std::string StartAskingHost(const std::string& target, const std::string& rendezvousServer, std::vector<std::string>& joinArguments, std::string& tokenKey);
+
 		/// Works out how to restart to join a game, from what its host said about it.
 		/// @param info What the host said about its game.
-		/// @param address The host's address, as typed in.
+		/// @param joinArguments The arguments for joining that host.
+		/// @param tokenKey What a rejoin token for that host is kept by.
 		/// @param otherArguments The arguments to restart with besides the ones for the game.
 		/// @param arguments Filled in with the arguments to restart with.
 		/// @return What's wrong, if this machine can't join, or an empty string if it can.
-		static std::string GetJoinArguments(const LockstepSession::ScenarioInfo& info, const std::string& address, const std::vector<std::string>& otherArguments, std::vector<std::string>& arguments);
+		static std::string GetJoinArguments(const LockstepSession::ScenarioInfo& info, const std::vector<std::string>& joinArguments, const std::string& tokenKey, const std::vector<std::string>& otherArguments, std::vector<std::string>& arguments);
+
+		/// Gets the file the rendezvous server last used is kept in.
+		static std::string GetRendezvousServerFilePath();
+
+		/// The arguments and rejoin token key of the host being asked about its game.
+		static std::vector<std::string> s_AskedJoinArguments;
+		static std::string s_AskedTokenKey;
 	};
 } // namespace RTE

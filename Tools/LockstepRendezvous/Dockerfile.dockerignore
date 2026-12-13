@@ -1,0 +1,5 @@
+*
+!external/sources/RakNet/include
+!external/sources/RakNet/src
+!Source/System/LockstepRendezvousProtocol.h
+!Tools/LockstepRendezvous
